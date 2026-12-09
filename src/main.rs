@@ -6,6 +6,9 @@ use wikidata_todo_rs::jobs::{self, Command};
 use wikidata_todo_rs::{config::Config, state::AppState, web};
 use wikimisc::telemetry::Telemetry;
 
+#[global_allocator]
+static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
 /// The wikidata-todo web service; or, with a command, one of its jobs.
 #[derive(Debug, Parser)]
 #[command(version, about)]
