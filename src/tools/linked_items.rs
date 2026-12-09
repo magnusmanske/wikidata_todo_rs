@@ -101,26 +101,39 @@ async fn results(state: &AppState, request: &Request) -> Result<Results, AppErro
     let titles = follow_redirects(state, &wiki, titles).await?;
     let mut results = Results { missing, ..Default::default() };
     if wiki == Wiki::wikidata() {
-        results.items =
-            titles.into_iter().filter(|t| crate::wikidata::parse_id(t, 'Q').as_deref() == Some(t)).collect();
+        results.items = wikidata_items(titles);
         results.pairs = results.items.clone();
     } else {
         let titles: Vec<String> = titles.iter().map(|t| display_title(t)).collect();
-        let items = pagepile::items_for_titles(&state.replicas, wiki.dbname(), &titles).await?;
-        let mut seen = HashSet::new();
-        for title in titles {
-            let Some(item) = items.get(&title) else { continue };
-            results.pairs.push(format!("{item}|{title}"));
-            if seen.insert(item.clone()) {
-                results.items.push(item.clone());
-            }
-        }
+        let by_title = pagepile::items_for_titles(&state.replicas, wiki.dbname(), &titles).await?;
+        let (items, pairs) = items_and_pairs(titles, &by_title);
+        results.items = items;
+        results.pairs = pairs;
     }
     if request.format == "pagepile" && !results.items.is_empty() {
         let id = pagepile::create(&state.http, "wikidatawiki", &results.items).await?;
         results.pile = Some((id, pagepile::url(&state.http, id)));
     }
     Ok(results)
+}
+
+/// The Wikidata items among `titles`, in order.
+fn wikidata_items(titles: Vec<String>) -> Vec<String> {
+    titles.into_iter().filter(|title| crate::wikidata::parse_id(title, 'Q').as_deref() == Some(title)).collect()
+}
+
+/// The items once each (in title order), and `item|title` pairs.
+fn items_and_pairs(titles: Vec<String>, by_title: &HashMap<String, String>) -> (Vec<String>, Vec<String>) {
+    let mut seen = HashSet::new();
+    let (mut items, mut pairs) = (vec![], vec![]);
+    for title in titles {
+        let Some(item) = by_title.get(&title) else { continue };
+        pairs.push(format!("{item}|{title}"));
+        if seen.insert(item.clone()) {
+            items.push(item.clone());
+        }
+    }
+    (items, pairs)
 }
 
 /// The existing articles linked from the input, as database titles; and the
@@ -261,6 +274,25 @@ async fn follow_redirects(state: &AppState, wiki: &Wiki, titles: Vec<String>) ->
 mod tests {
     use super::*;
     use crate::web::test_support::get;
+
+    #[test]
+    fn items_from_titles() {
+        let by_title = HashMap::from([
+            ("Paris".to_string(), "Q90".to_string()),
+            ("Lyon".to_string(), "Q456".to_string()),
+            ("Same".to_string(), "Q90".to_string()),
+        ]);
+        let titles = vec!["Paris".to_string(), "Missing".to_string(), "Lyon".to_string(), "Same".to_string()];
+        let (items, pairs) = items_and_pairs(titles, &by_title);
+        assert_eq!(items, ["Q90".to_string(), "Q456".to_string()]);
+        assert_eq!(pairs, ["Q90|Paris".to_string(), "Q456|Lyon".to_string(), "Q90|Same".to_string()]);
+    }
+
+    #[test]
+    fn wikidata_titles_are_items() {
+        let titles = vec!["Q42".to_string(), "Q4x".to_string(), "42".to_string(), "Q5".to_string()];
+        assert_eq!(wikidata_items(titles), ["Q42".to_string(), "Q5".to_string()]);
+    }
 
     #[test]
     fn templates_stripped() {

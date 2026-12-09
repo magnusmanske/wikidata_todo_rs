@@ -273,7 +273,18 @@ async fn candidate_round(state: &AppState, tool: &mut Conn, writes: Writes) -> R
         linked.extend(items_with_sitelink(state, wiki, &items).await?.into_iter().map(|q| (wiki, q)));
     }
 
-    let pairs: Vec<(u64, u64)> = articles
+    let pairs = candidate_pairs(&articles, &by_text, &linked);
+    insert_new_candidates(tool, &pairs, writes).await
+}
+
+/// The `(article, item)` candidates: each matching item once, unless it
+/// already links to the wiki; articles with too many matches are left out.
+fn candidate_pairs(
+    articles: &[(u64, String, String)],
+    by_text: &HashMap<String, Vec<u64>>,
+    linked: &HashSet<(&str, u64)>,
+) -> Vec<(u64, u64)> {
+    articles
         .iter()
         .flat_map(|(id, wiki, label)| {
             let mut items: Vec<u64> = by_text.get(label).cloned().unwrap_or_default();
@@ -283,8 +294,7 @@ async fn candidate_round(state: &AppState, tool: &mut Conn, writes: Writes) -> R
             let items = if items.len() > MAX_CANDIDATES { vec![] } else { items };
             items.into_iter().map(|q| (*id, q))
         })
-        .collect();
-    insert_new_candidates(tool, &pairs, writes).await
+        .collect()
 }
 
 /// Inserts those `(no_wd_id, q)` pairs that are not there yet. (Not with
@@ -319,6 +329,24 @@ mod tests {
         assert_eq!(label_of("Paris (Texas)"), "Paris");
         assert_eq!(label_of("Paris"), "Paris");
         assert_eq!(label_of("A (b) c"), "A (b) c");
+    }
+
+    #[test]
+    fn candidate_pairs_for_the_game() {
+        let articles = vec![
+            (1, "enwiki".to_string(), "Paris".to_string()),
+            (2, "dewiki".to_string(), "Berlin".to_string()),
+            (3, "frwiki".to_string(), "Ambiguous".to_string()),
+        ];
+        let by_text = HashMap::from([
+            ("Paris".to_string(), vec![7, 5, 5]),
+            ("Berlin".to_string(), vec![9]),
+            ("Ambiguous".to_string(), (0..=MAX_CANDIDATES as u64).collect()),
+        ]);
+        // 5 already links to enwiki; 7 remains. Too many matches: left out.
+        let linked = HashSet::from([("enwiki", 5)]);
+        let pairs = candidate_pairs(&articles, &by_text, &linked);
+        assert_eq!(pairs, [(1, 7), (2, 9)]);
     }
 
     #[test]

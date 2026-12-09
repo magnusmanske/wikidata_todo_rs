@@ -45,6 +45,15 @@ struct Edge {
     parent: String,
 }
 
+/// The edges that reach a category not `seen` before, by title.
+fn next_level(mut rows: Vec<(String, String)>, seen: &mut HashSet<String>) -> Vec<Edge> {
+    rows.sort();
+    rows.into_iter()
+        .filter(|(_, parent)| seen.insert(parent.clone()))
+        .map(|(child, parent)| Edge { child, parent })
+        .collect()
+}
+
 struct Tree {
     /// The edges that reach a new category, level by level.
     levels: Vec<Vec<Edge>>,
@@ -90,13 +99,8 @@ async fn tree(state: &AppState, wiki: &Wiki, request: &Request, namespace: i64) 
     let mut current = vec![title.clone()];
     let mut ns = namespace;
     while !current.is_empty() && categories.len() < MAX_CATEGORIES {
-        let mut rows: Vec<(String, String)> = select_in(&mut conn, sql, "", &[ns.into()], &current).await?;
-        rows.sort();
-        let edges: Vec<Edge> = rows
-            .into_iter()
-            .filter(|(_, parent)| seen.insert(parent.clone()))
-            .map(|(child, parent)| Edge { child, parent })
-            .collect();
+        let rows: Vec<(String, String)> = select_in(&mut conn, sql, "", &[ns.into()], &current).await?;
+        let edges = next_level(rows, &mut seen);
         current = edges.iter().map(|e| e.parent.clone()).collect();
         categories.extend(current.iter().cloned());
         if !edges.is_empty() {
@@ -121,7 +125,25 @@ async fn tree(state: &AppState, wiki: &Wiki, request: &Request, namespace: i64) 
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::web::test_support::get;
+
+    #[test]
+    fn each_category_once() {
+        let rows = vec![
+            ("b".to_string(), "X".to_string()),
+            ("a".to_string(), "X".to_string()),
+            ("c".to_string(), "Y".to_string()),
+        ];
+        let mut seen = HashSet::new();
+        let edges = next_level(rows, &mut seen);
+        assert_eq!(
+            edges,
+            [Edge { child: "a".into(), parent: "X".into() }, Edge { child: "c".into(), parent: "Y".into() }]
+        );
+        let more = vec![("d".to_string(), "Y".to_string()), ("e".to_string(), "Z".to_string())];
+        assert_eq!(next_level(more, &mut seen), [Edge { child: "e".into(), parent: "Z".into() }]);
+    }
 
     #[tokio::test]
     async fn form_and_bad_input() {

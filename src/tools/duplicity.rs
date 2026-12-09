@@ -299,12 +299,22 @@ async fn articles(state: &AppState, wiki: &str, category: &str, exclude: &str) -
         }
         keep = Some(open);
     }
-    let articles = rows
-        .iter()
-        .filter(|(title, _)| keep.as_ref().is_none_or(|keep| keep.contains(title)))
-        .map(|(title, date)| Article { title, creation_date: date })
-        .collect();
-    Ok(Json(Articles { status: "OK", articles }).into_response())
+    // Up to half a million rows for some wikis: filter and serialize them off
+    // the request thread.
+    let body = tokio::task::spawn_blocking(move || {
+        let kept = kept_articles(rows, keep);
+        let articles: Vec<Article> = kept.iter().map(|(title, date)| Article { title, creation_date: date }).collect();
+        serde_json::to_vec(&Articles { status: "OK", articles })
+    })
+    .await
+    .map_err(anyhow::Error::from)?
+    .map_err(anyhow::Error::from)?;
+    Ok(([(header::CONTENT_TYPE, "application/json")], body).into_response())
+}
+
+/// The rows whose title is kept (all, if no filter).
+fn kept_articles(rows: Vec<(String, String)>, keep: Option<HashSet<String>>) -> Vec<(String, String)> {
+    rows.into_iter().filter(|(title, _)| keep.as_ref().is_none_or(|keep| keep.contains(title))).collect()
 }
 
 /// How many articles lacked an item, by day (`YYYYMMDD`).
@@ -341,11 +351,17 @@ async fn categories(state: &AppState, wiki: &str, min_pages: u64) -> Answer {
             *counts.entry(text(category)).or_default() += n;
         }
     }
-    let mut categories: Vec<(String, u64)> = counts.into_iter().filter(|(_, n)| *n >= min_pages).collect();
-    categories.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    let categories: Vec<Value> = categories.into_iter().map(|(c, n)| json!([c, n.to_string()])).collect();
+    let categories: Vec<Value> =
+        top_categories(counts, min_pages).into_iter().map(|(c, n)| json!([c, n.to_string()])).collect();
     out.insert("categories".to_string(), categories.into());
     Ok(out)
+}
+
+/// The categories with at least `min_pages`, most first, then by name.
+fn top_categories(counts: HashMap<String, u64>, min_pages: u64) -> Vec<(String, u64)> {
+    let mut categories: Vec<(String, u64)> = counts.into_iter().filter(|(_, n)| *n >= min_pages).collect();
+    categories.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    categories
 }
 
 /// Those of `titles` (with spaces) that are live articles without an item:
@@ -451,6 +467,20 @@ mod tests {
         assert_eq!(app_url(&request("dewiki", "München", "", "")), "/duplicity/#/article/dewiki/M%C3%BCnchen");
         assert_eq!(app_url(&request("enwiki", "A/B?C", "", "")), "/duplicity/#/article/enwiki/A%2FB%3FC");
         assert_eq!(app_url(&request("enwiki", "100%", "", "")), "/duplicity/#/article/enwiki/100%25");
+    }
+
+    #[test]
+    fn article_filtering() {
+        let rows = vec![("A".to_string(), "1".to_string()), ("B".to_string(), "2".to_string())];
+        assert_eq!(kept_articles(rows.clone(), None), rows);
+        let keep = HashSet::from(["B".to_string()]);
+        assert_eq!(kept_articles(rows, Some(keep)), [("B".to_string(), "2".to_string())]);
+    }
+
+    #[test]
+    fn category_counts() {
+        let counts = HashMap::from([("X".into(), 5), ("Y".into(), 9), ("Z".into(), 1), ("A".into(), 9)]);
+        assert_eq!(top_categories(counts, 2), [("A".to_string(), 9), ("Y".to_string(), 9), ("X".to_string(), 5)]);
     }
 
     #[test]

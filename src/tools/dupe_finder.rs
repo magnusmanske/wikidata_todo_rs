@@ -204,14 +204,24 @@ async fn unique_to_site(
         true => None,
         false => Some(titles_linking_to(conn, &titles, types).await?),
     };
-    Ok(rows
-        .into_iter()
+    Ok(candidates(rows, &elsewhere, &excluded, kept.as_ref()))
+}
+
+/// The items not linked elsewhere or excluded, and of the wanted types.
+fn candidates(
+    rows: Vec<(u64, String)>,
+    elsewhere: &HashSet<u64>,
+    excluded: &HashSet<String>,
+    kept: Option<&HashSet<String>>,
+) -> Vec<Candidate> {
+    rows.into_iter()
+        .filter(|(q, _)| !elsewhere.contains(q))
         .filter(|(q, _)| {
             let title = format!("Q{q}");
-            !excluded.contains(&title) && kept.as_ref().is_none_or(|k| k.contains(&title))
+            !excluded.contains(&title) && kept.is_none_or(|k| k.contains(&title))
         })
         .map(|(item, page)| Candidate { item, label: search_label(&page), page })
-        .collect())
+        .collect()
 }
 
 /// A page title without a trailing “ (…)”.
@@ -245,7 +255,16 @@ async fn duplicates(
     let sql = "SELECT DISTINCT ips_item_id FROM wb_items_per_site WHERE ips_site_id=? AND ips_item_id IN";
     let linked: Vec<u64> = select_in(conn, sql, "", &[site.into()], &numbers).await?;
     excluded.extend(linked.into_iter().map(|q| format!("Q{q}")));
-    Ok(candidates
+    Ok(duplicate_lines(candidates, &by_label, &excluded))
+}
+
+/// A list entry for each candidate that has potential duplicates left.
+fn duplicate_lines(
+    candidates: &[Candidate],
+    by_label: &HashMap<String, HashSet<String>>,
+    excluded: &HashSet<String>,
+) -> Vec<String> {
+    candidates
         .iter()
         .filter_map(|c| {
             let item = format!("Q{}", c.item);
@@ -258,7 +277,7 @@ async fn duplicates(
             let links: Vec<String> = dupes.iter().map(|q| link(q)).collect();
             Some(format!("<li>{} (<i>{}</i>) may duplicate {}</li>\n", link(&item), html(&c.page), links.join(", ")))
         })
-        .collect())
+        .collect()
 }
 
 fn link(q: &str) -> String {
@@ -269,6 +288,41 @@ fn link(q: &str) -> String {
 mod tests {
     use super::*;
     use crate::web::test_support::get;
+
+    #[test]
+    fn candidates_and_their_duplicates() {
+        let rows = vec![(1, "Paris".to_string()), (2, "Excluded".to_string()), (3, "Elsewhere".to_string())];
+        let elsewhere = HashSet::from([3]);
+        let excluded = HashSet::from(["Q2".to_string()]);
+        let found = candidates(rows, &elsewhere, &excluded, None);
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].item, found[0].label.as_str()), (1, "Paris"));
+
+        // No type filter: those without the wanted type are dropped.
+        let rows = vec![(1, "Paris".to_string()), (2, "Other".to_string())];
+        let kept = HashSet::from(["Q1".to_string()]);
+        let found = candidates(rows, &HashSet::new(), &HashSet::new(), Some(&kept));
+        assert_eq!(found.iter().map(|c| c.item).collect::<Vec<_>>(), [1]);
+    }
+
+    #[test]
+    fn duplicate_list_entries() {
+        let candidate = |item, label: &str, page: &str| Candidate { item, label: label.into(), page: page.into() };
+        let by_label = HashMap::from([(
+            "Paris".to_string(),
+            HashSet::from(["Q1".to_string(), "Q2".to_string(), "Q3".to_string()]),
+        )]);
+        // Q1 is the candidate itself; Q3 is excluded.
+        let excluded = HashSet::from(["Q3".to_string()]);
+        let lines = duplicate_lines(
+            &[candidate(1, "Paris", "Paris"), candidate(9, "Nowhere", "Nowhere")],
+            &by_label,
+            &excluded,
+        );
+        assert_eq!(lines.len(), 1);
+        let dupes = lines[0].split_once("may duplicate ").unwrap().1;
+        assert!(dupes.contains("Q2") && !dupes.contains("Q1") && !dupes.contains("Q3"));
+    }
 
     #[test]
     fn labels_and_search() {

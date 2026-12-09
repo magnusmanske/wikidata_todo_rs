@@ -173,10 +173,11 @@ impl Bot<'_> {
         aliases: Vec<LocaleString>,
         snaks: Vec<Snak>,
     ) -> Result<Option<ItemId>> {
-        match self.wikidata.search(&query.to_string()).await?.as_slice() {
-            [] => self.create(page, label, aliases, snaks).await,
-            [item] => self.link(*item, page).await,
-            _ => skipped(page, "several items match"),
+        let found = self.wikidata.search(&query.to_string()).await?;
+        match choose_match(&found) {
+            Match::Create => self.create(page, label, aliases, snaks).await,
+            Match::Link(item) => self.link(item, page).await,
+            Match::Skip(reason) => skipped(page, reason),
         }
     }
 
@@ -201,9 +202,9 @@ impl Bot<'_> {
             }
             _ => vec![],
         };
-        match (in_parent.as_slice(), found.as_slice()) {
-            ([item], _) => self.link(*item, page).await,
-            (_, []) => {
+        match choose_taxon(&in_parent, &found) {
+            Match::Link(item) => self.link(item, page).await,
+            Match::Create => {
                 let class = if taxon.extinct { EXTINCT_TAXON } else { TAXON };
                 let mut snaks = vec![
                     item_snak(INSTANCE_OF, class),
@@ -213,7 +214,7 @@ impl Bot<'_> {
                 snaks.extend(parent.map(|parent| item_snak(PARENT_TAXON, parent)));
                 self.create(page, LocaleString::new("mul", &taxon.name), vec![], snaks).await
             }
-            _ => skipped(page, "several items have that taxon name"),
+            Match::Skip(reason) => skipped(page, reason),
         }
     }
 
@@ -378,6 +379,32 @@ fn skipped(page: &Page, reason: &str) -> Result<Option<ItemId>> {
     Ok(None)
 }
 
+/// What to do with the items a search found.
+enum Match {
+    Create,
+    Link(ItemId),
+    Skip(&'static str),
+}
+
+/// A single match is linked, none is created, several are left alone.
+fn choose_match(found: &[ItemId]) -> Match {
+    match found {
+        [] => Match::Create,
+        [item] => Match::Link(*item),
+        _ => Match::Skip("several items match"),
+    }
+}
+
+/// One match in the parent wins; with none, the taxon is created; several are
+/// left alone.
+fn choose_taxon(in_parent: &[ItemId], found: &[ItemId]) -> Match {
+    match (in_parent, found) {
+        ([item], _) => Match::Link(*item),
+        (_, []) => Match::Create,
+        _ => Match::Skip("several items have that taxon name"),
+    }
+}
+
 /// The page's HTML and wikitext; `None` if there is no such page.
 async fn fetch(http: &reqwest::Client, title: &str) -> Result<Option<Page>> {
     let wiki = Wiki::from_dbname(SITE)?;
@@ -424,6 +451,25 @@ fn person_snaks(person: &Person) -> Result<Vec<Snak>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn item_ids(numbers: &[u64]) -> Vec<ItemId> {
+        numbers.iter().copied().map(ItemId::new).collect()
+    }
+
+    #[test]
+    fn matching_items() {
+        assert!(matches!(choose_match(&item_ids(&[])), Match::Create));
+        assert!(matches!(choose_match(&item_ids(&[42])), Match::Link(item) if item.get() == 42));
+        assert!(matches!(choose_match(&item_ids(&[1, 2])), Match::Skip(_)));
+    }
+
+    #[test]
+    fn matching_taxa() {
+        assert!(matches!(choose_taxon(&item_ids(&[7]), &item_ids(&[1, 2])), Match::Link(item) if item.get() == 7));
+        assert!(matches!(choose_taxon(&item_ids(&[]), &item_ids(&[])), Match::Create));
+        assert!(matches!(choose_taxon(&item_ids(&[]), &item_ids(&[1])), Match::Skip(_)));
+        assert!(matches!(choose_taxon(&item_ids(&[1, 2]), &item_ids(&[1, 2])), Match::Skip(_)));
+    }
 
     #[test]
     fn searches_for_names() {

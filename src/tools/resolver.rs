@@ -169,15 +169,35 @@ async fn target(state: &AppState, item: &str, project: &str) -> anyhow::Result<S
     if project.is_empty() {
         return Ok(wikidata);
     }
-    if let Some(pattern) = tools(state).await?.get(&project) {
-        return Ok(pattern.replace("$1", item));
+    let patterns = tools(state).await?;
+    match destination(patterns.as_ref(), &project) {
+        Destination::Wikidata => Ok(wikidata),
+        Destination::Tool(pattern) => Ok(pattern.replace("$1", item)),
+        Destination::Wiki(wiki) => {
+            let entity = wikidata::entity(&state.http, item, "sitelinks").await?;
+            Ok(match entity.as_ref().and_then(|e| e["sitelinks"][&project]["title"].as_str()) {
+                Some(title) => wiki.page_url(title),
+                None => wikidata,
+            })
+        }
     }
-    let Ok(wiki) = Wiki::from_dbname(&project) else { return Ok(wikidata) };
-    let entity = wikidata::entity(&state.http, item, "sitelinks").await?;
-    Ok(match entity.as_ref().and_then(|e| e["sitelinks"][&project]["title"].as_str()) {
-        Some(title) => wiki.page_url(title),
-        None => wikidata,
-    })
+}
+
+/// Where a project leads: a tool's URL pattern, a wiki, or Wikidata.
+enum Destination<'a> {
+    Wikidata,
+    Tool(&'a str),
+    Wiki(Wiki),
+}
+
+fn destination<'a>(tools: &'a BTreeMap<String, String>, project: &str) -> Destination<'a> {
+    if let Some(pattern) = tools.get(project) {
+        return Destination::Tool(pattern);
+    }
+    match Wiki::from_dbname(project) {
+        Ok(wiki) => Destination::Wiki(wiki),
+        Err(_) => Destination::Wikidata,
+    }
 }
 
 async fn tools(state: &AppState) -> anyhow::Result<Arc<BTreeMap<String, String>>> {
@@ -262,6 +282,14 @@ mod tests {
             value_query("P214", "a\"B"),
             r#"SELECT DISTINCT ?q { VALUES ?value { "a\"B" "a\"b" "A\"B" } ?q wdt:P214 ?value }"#
         );
+    }
+
+    #[test]
+    fn where_projects_lead() {
+        let tools = BTreeMap::from([("reasonator".to_string(), "https://reasonator.toolforge.org/?q=$1".to_string())]);
+        assert!(matches!(destination(&tools, "reasonator"), Destination::Tool(url) if url.contains("$1")));
+        assert!(matches!(destination(&tools, "enwiki"), Destination::Wiki(_)));
+        assert!(matches!(destination(&tools, "nonsense"), Destination::Wikidata));
     }
 
     #[test]

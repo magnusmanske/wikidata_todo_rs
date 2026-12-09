@@ -52,7 +52,11 @@ pub async fn conn(replicas: &Replicas) -> Result<Conn> {
 /// The label of each of `ids` (items and properties) in the first of
 /// `languages` that has one. Entities without such a label are left out.
 pub async fn labels(replicas: &Replicas, ids: &[String], languages: &[&str]) -> Result<HashMap<String, String>> {
-    let terms = terms(replicas, ids, &[TermType::Label], languages).await?;
+    Ok(best_labels(terms(replicas, ids, &[TermType::Label], languages).await?, languages))
+}
+
+/// The label of each entity in the first of `languages` that has one.
+fn best_labels(terms: Vec<Term>, languages: &[&str]) -> HashMap<String, String> {
     let rank = |language: &str| languages.iter().position(|l| *l == language).unwrap_or(usize::MAX);
     let mut best: HashMap<String, (usize, String)> = HashMap::new();
     for term in terms {
@@ -64,7 +68,7 @@ pub async fn labels(replicas: &Replicas, ids: &[String], languages: &[&str]) -> 
             }
         }
     }
-    Ok(best.into_iter().map(|(id, (_, label))| (id, label)).collect())
+    best.into_iter().map(|(id, (_, label))| (id, label)).collect()
 }
 
 /// All terms of `types` of `ids` (`Q…` and `P…`), in `languages` (all, if empty).
@@ -177,5 +181,29 @@ mod tests {
         assert_eq!(languages_with("de, fr", &["en", "de"]), ["de", "fr", "en"]);
         assert_eq!(languages_with("", &["en"]), ["en"]);
         assert_eq!(languages_with("x;y", &["en"]), ["en"]);
+    }
+
+    fn label(entity: &str, language: &str, text: &str) -> Term {
+        Term { entity: entity.into(), term_type: TermType::Label, language: language.into(), text: text.into() }
+    }
+
+    #[test]
+    fn best_label_by_language() {
+        let terms = vec![
+            label("Q1", "de", "Deutsch"),
+            label("Q1", "en", "English"),
+            label("Q2", "de", "Zwei"),
+            label("Q2", "en", "Two"),
+            // Not in the list, but the only one: taken.
+            label("Q3", "fr", "Trois"),
+        ];
+        let best = best_labels(terms, &["en", "de"]);
+        assert_eq!((best["Q1"].as_str(), best["Q2"].as_str(), best["Q3"].as_str()), ("English", "Two", "Trois"));
+    }
+
+    #[test]
+    fn without_a_preference_the_first_label_wins() {
+        let best = best_labels(vec![label("Q1", "de", "first"), label("Q1", "en", "second")], &[]);
+        assert_eq!(best["Q1"], "first");
     }
 }

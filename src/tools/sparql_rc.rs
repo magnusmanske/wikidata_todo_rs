@@ -350,7 +350,18 @@ async fn changes(
     let users: HashMap<u64, (u64, String)> =
         rows.into_iter().map(|(actor, user, name)| (actor, (user.unwrap_or_default(), name))).collect();
 
-    Ok(per_page
+    Ok(assemble_changes(per_page, pages, &revisions, &users))
+}
+
+/// The changed pages, with their editors by number of edits; pages or
+/// revisions the queries did not return are left out.
+fn assemble_changes(
+    per_page: BTreeMap<u64, PageEdits>,
+    pages: &HashMap<u64, String>,
+    revisions: &HashMap<u64, Revision>,
+    users: &HashMap<u64, (u64, String)>,
+) -> Vec<(u64, Change)> {
+    per_page
         .into_iter()
         .filter_map(|(page, (editors, first, last))| {
             let mut editors: Vec<Editor> = editors
@@ -371,7 +382,7 @@ async fn changes(
             };
             Some((page, change))
         })
-        .collect())
+        .collect()
 }
 
 /// Per page: `(actor, edits)`, the first and the last revision ID.
@@ -568,6 +579,28 @@ mod tests {
             editors: vec![Editor { actor: 9, user_id: 3, name: "A b".to_string(), edits: 2 }],
             diff,
         }
+    }
+
+    #[test]
+    fn changes_from_the_parts() {
+        let revision =
+            |id, timestamp: &str| Revision { id, parent: 0, timestamp: timestamp.to_string(), actor: 9, comment_id: 0 };
+        let pages = HashMap::from([(1, "Q1".to_string()), (2, "Q2".to_string())]);
+        let revisions = HashMap::from([(10, revision(10, "first")), (20, revision(20, "last"))]);
+        let users = HashMap::from([(5, (50, "Alice".to_string())), (6, (60, "Bob".to_string()))]);
+        let per_page = BTreeMap::from([
+            (1, (vec![(5, 2), (6, 1), (7, 3)], 10, 20)),
+            // Missing revisions: left out.
+            (2, (vec![(5, 1)], 11, 21)),
+        ]);
+        let changes = assemble_changes(per_page, &pages, &revisions, &users);
+        assert_eq!(changes.len(), 1);
+        let (page, change) = &changes[0];
+        assert_eq!((*page, change.id.as_str()), (1, "Q1"));
+        assert_eq!((change.first.timestamp.as_str(), change.last.timestamp.as_str()), ("first", "last"));
+        // Fewest edits first; an unknown editor gets a blank name.
+        let editors: Vec<(&str, u64)> = change.editors.iter().map(|e| (e.name.as_str(), e.edits)).collect();
+        assert_eq!(editors, [("Bob", 1), ("Alice", 2), ("", 3)]);
     }
 
     #[test]
