@@ -7,6 +7,16 @@ description = "Web service and background jobs of the wikidata-todo Toolforge to
 repository = "https://github.com/magnusmanske/wikidata_todo_rs"
 authors = ["Magnus Manske <magnusmanske@googlemail.com>"]
 
+[features]
+default = ["jemalloc"]
+# The allocator is only used by the binary (src/main.rs).
+jemalloc = ["dep:tikv-jemallocator"]
+
+[[bin]]
+name = "wikidata_todo_rs"
+path = "src/main.rs"
+required-features = ["jemalloc"]
+
 [dependencies]
 anyhow = "1"
 askama = "0.16"
@@ -30,7 +40,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 serde_urlencoded = "0.7"
 sha1 = "0.10"
 thiserror = "2"
-tikv-jemallocator = "0.8"
+tikv-jemallocator = { version = "0.8", optional = true }
 time = "0.3"
 tokio = { version = "1", features = ["full"] }
 tower-http = { version = "0.7", features = ["fs", "trace", "timeout", "compression-gzip", "compression-br", "catch-panic", "set-header"] }
