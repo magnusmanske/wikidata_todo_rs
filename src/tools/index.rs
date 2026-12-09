@@ -285,8 +285,12 @@ static COUNTRIES: TimedCache<Vec<(String, String)>> = TimedCache::new(Duration::
 async fn countries(sparql: &Sparql) -> anyhow::Result<Vec<(String, String)>> {
     let query = "SELECT DISTINCT ?item ?label { VALUES ?class { wd:Q6256 wd:Q3624078 wd:Q1763527 }
         ?item wdt:P31 ?class ; rdfs:label ?label FILTER(LANG(?label) = \"en\") }";
-    let json = sparql.json(query).await?;
-    let mut countries: Vec<(String, String)> = sparql::bindings(&json)
+    Ok(parse_countries(&sparql.json(query).await?))
+}
+
+/// The countries in a SPARQL result, as `(item, English name)`, once each, by name.
+fn parse_countries(json: &serde_json::Value) -> Vec<(String, String)> {
+    let mut countries: Vec<(String, String)> = sparql::bindings(json)
         .filter_map(|row| {
             let id = sparql::entity_id(row["item"]["value"].as_str()?)?;
             Some((id.to_string(), row["label"]["value"].as_str()?.to_string()))
@@ -294,5 +298,26 @@ async fn countries(sparql: &Sparql) -> anyhow::Result<Vec<(String, String)>> {
         .collect();
     countries.sort_by_key(|(_, name)| name.to_lowercase());
     countries.dedup_by(|a, b| a.0 == b.0);
-    Ok(countries)
+    countries
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn countries_are_unique_and_by_name() {
+        let entity = |id: &str| json!({"value": format!("http://www.wikidata.org/entity/{id}")});
+        let json = json!({"results": {"bindings": [
+            {"item": entity("Q183"), "label": {"value": "Germany"}},
+            {"item": entity("Q142"), "label": {"value": "France"}},
+            {"item": entity("Q183"), "label": {"value": "Germany"}},
+            {"item": {"value": "nonsense"}, "label": {"value": "Nowhere"}},
+        ]}});
+        assert_eq!(
+            parse_countries(&json),
+            [("Q142".to_string(), "France".to_string()), ("Q183".to_string(), "Germany".to_string())]
+        );
+    }
 }

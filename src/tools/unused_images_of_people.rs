@@ -38,19 +38,18 @@ struct Page {
 }
 
 pub async fn handler(State(state): State<Arc<AppState>>) -> Result<Html<String>, AppError> {
-    let files = unused_files(&state).await?;
-    let files = files
-        .into_iter()
-        .map(|title| {
-            let encoded = encode_title(&title);
-            File {
-                name: title.replace('_', " "),
-                url: format!("https://commons.wikimedia.org/wiki/File:{encoded}"),
-                thumbnail: format!("https://commons.wikimedia.org/wiki/Special:FilePath/{encoded}?width=180"),
-            }
-        })
-        .collect();
+    let files = unused_files(&state).await?.into_iter().map(|title| file(&title)).collect();
     render(&Page { title: "Unused images of people", files })
+}
+
+/// A Commons file, by its title.
+fn file(title: &str) -> File {
+    let encoded = encode_title(title);
+    File {
+        name: title.replace('_', " "),
+        url: format!("https://commons.wikimedia.org/wiki/File:{encoded}"),
+        thumbnail: format!("https://commons.wikimedia.org/wiki/Special:FilePath/{encoded}?width=180"),
+    }
 }
 
 /// Unused files of random categories of the tree.
@@ -85,4 +84,17 @@ async fn unused_files(state: &AppState) -> anyhow::Result<Vec<String>> {
         }
     }
     Ok(files)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_names_and_links() {
+        let f = file("A_b&c.jpg");
+        assert_eq!(f.name, "A b&c.jpg");
+        assert_eq!(f.url, "https://commons.wikimedia.org/wiki/File:A_b%26c.jpg");
+        assert_eq!(f.thumbnail, "https://commons.wikimedia.org/wiki/Special:FilePath/A_b%26c.jpg?width=180");
+    }
 }

@@ -70,3 +70,17 @@ fn decode_hex(hex: &str) -> Result<Vec<u8>> {
         .map(|i| hex.get(i..i + 2).and_then(|b| u8::from_str_radix(b, 16).ok()).context("cookie_key is not hex"))
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cookie_keys_are_hex() {
+        assert_eq!(decode_hex(&"ab".repeat(64)).unwrap(), vec![0xab; 64]);
+        assert_eq!(decode_hex(" 00FF ").unwrap(), [0x00, 0xff]);
+        assert!(decode_hex("").unwrap().is_empty());
+        assert!(decode_hex("abc").is_err(), "odd length");
+        assert!(decode_hex("zz").is_err(), "not hex");
+    }
+}

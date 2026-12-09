@@ -73,17 +73,7 @@ async fn update_property(state: &AppState, tool: &mut Conn, property: &str, numb
         writes.exec(tool, &sql, params).await?;
     }
 
-    // Open pairs that no longer share the value; unless so many vanished
-    // at once that the result looks incomplete.
-    let open = existing.iter().filter(|(.., done)| done == "OPEN").count();
-    if open >= MIN_OPEN_FOR_CHECK && pairs.len() * 2 < open {
-        bail!("only {} pairs, against {open} open ones: not deleting any", pairs.len());
-    }
-    let gone: Vec<u64> = existing
-        .iter()
-        .filter(|(_, q1, q2, done)| done == "OPEN" && !pairs.contains_key(&(*q1, *q2)))
-        .map(|(id, ..)| *id)
-        .collect();
+    let gone = removable(&existing, &pairs)?;
     for chunk in gone.chunks(WRITE_CHUNK) {
         let sql = format!("DELETE FROM candidates WHERE id IN ({})", placeholders(chunk.len()));
         writes.exec(tool, &sql, chunk.to_vec()).await?;
@@ -97,9 +87,13 @@ async fn pairs(state: &AppState, property: &str) -> Result<HashMap<(u64, u64), S
         "SELECT ?q1 ?q2 ?value {{ ?q1 wdt:{property} ?value . ?q2 wdt:{property} ?value .
          FILTER(STR(?q1) < STR(?q2)) MINUS {{ ?q1 wdt:P1889 ?q2 }} MINUS {{ ?q2 wdt:P1889 ?q1 }} }}"
     );
-    let mut csv = state.sparql.heavy_csv(&query).await?;
+    pairs_from_csv(state.sparql.heavy_csv(&query).await?)
+}
+
+/// The pairs in a query result, `q1 < q2`, with their value cut short.
+fn pairs_from_csv<R: std::io::Read>(csv: csv::Reader<R>) -> Result<HashMap<(u64, u64), String>> {
     let mut pairs = HashMap::new();
-    for row in csv.records() {
+    for row in csv.into_records() {
         let row = row?;
         let number = |i: usize| row.get(i).and_then(entity_id).and_then(|id| id.strip_prefix('Q')?.parse::<u64>().ok());
         // WDQS can break off a result midway, with an error message in it.
@@ -109,4 +103,53 @@ async fn pairs(state: &AppState, property: &str) -> Result<HashMap<(u64, u64), S
         pairs.insert((a.min(b), a.max(b)), value.chars().take(MAX_VALUE_CHARS).collect());
     }
     Ok(pairs)
+}
+
+/// The open pairs no longer in `pairs`; unless so many vanished at once that
+/// the result looks incomplete.
+fn removable(existing: &[(u64, u64, u64, String)], pairs: &HashMap<(u64, u64), String>) -> Result<Vec<u64>> {
+    let open = existing.iter().filter(|(.., done)| done == "OPEN").count();
+    if open >= MIN_OPEN_FOR_CHECK && pairs.len() * 2 < open {
+        bail!("only {} pairs, against {open} open ones: not deleting any", pairs.len());
+    }
+    Ok(existing
+        .iter()
+        .filter(|(_, q1, q2, done)| done == "OPEN" && !pairs.contains_key(&(*q1, *q2)))
+        .map(|(id, ..)| *id)
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reader(text: String) -> csv::Reader<std::io::Cursor<Vec<u8>>> {
+        csv::Reader::from_reader(std::io::Cursor::new(text.into_bytes()))
+    }
+
+    #[test]
+    fn pairs_from_the_result() {
+        let entity = "http://www.wikidata.org/entity/";
+        let long = "x".repeat(MAX_VALUE_CHARS + 8);
+        let text = format!("q1,q2,value\n{entity}Q3,{entity}Q1,{long}\n{entity}Q1,{entity}Q2,short\n");
+        let pairs = pairs_from_csv(reader(text)).unwrap();
+        // `q1 < q2`, and a long value cut to the column width.
+        assert_eq!(pairs[&(1, 3)].len(), MAX_VALUE_CHARS);
+        assert_eq!(pairs[&(1, 2)], "short");
+        assert!(pairs_from_csv(reader(format!("q1,q2,value\nbad,{entity}Q1,x\n"))).is_err());
+    }
+
+    #[test]
+    fn removal_is_guarded() {
+        let open = |id, q1, q2| (id, q1, q2, "OPEN".to_string());
+        let done = |id, q1, q2| (id, q1, q2, "DONE".to_string());
+        let pairs = HashMap::from([((1, 2), "x".to_string()), ((5, 6), "y".to_string())]);
+        // Pairs still there, and checked ones, are kept.
+        assert!(removable(&[open(1, 1, 2), done(2, 3, 4), open(3, 5, 6)], &pairs).unwrap().is_empty());
+        // An open pair gone from the result is removed.
+        assert_eq!(removable(&[open(1, 2, 3), done(2, 3, 4)], &pairs).unwrap(), [1]);
+        // Many open pairs but less than half returned: nothing is deleted.
+        let many: Vec<_> = (0..MIN_OPEN_FOR_CHECK as u64).map(|id| open(id, id, id + 1)).collect();
+        assert!(removable(&many, &HashMap::new()).is_err());
+    }
 }

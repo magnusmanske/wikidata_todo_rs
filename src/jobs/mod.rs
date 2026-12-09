@@ -108,3 +108,28 @@ impl Writes {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn files_are_replaced_atomically() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("x.txt");
+        let writes = Writes { dry_run: false };
+        writes.file(&path, b"first").await.unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "first");
+        writes.file(&path, b"second").await.unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "second");
+        assert!(!path.with_extension("tmp").exists());
+    }
+
+    #[tokio::test]
+    async fn dry_runs_write_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("x.txt");
+        Writes { dry_run: true }.file(&path, b"first").await.unwrap();
+        assert!(!path.exists());
+    }
+}

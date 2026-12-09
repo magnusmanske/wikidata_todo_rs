@@ -50,3 +50,14 @@ pub async fn create(http: &reqwest::Client, wiki: &str, pages: &[String]) -> Res
 pub fn url(http: &reqwest::Client, id: u64) -> String {
     client(http).view_url(id)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn view_url_names_the_pile() {
+        let http = reqwest::Client::new();
+        assert_eq!(url(&http, 42), "https://pagepile.toolforge.org/api.php?action=get_data&format=html&id=42");
+    }
+}

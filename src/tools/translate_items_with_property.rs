@@ -14,7 +14,6 @@ use axum::response::{IntoResponse, Response};
 use futures::{StreamExt, TryStreamExt, stream};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
-use std::fs::File;
 use std::sync::Arc;
 
 /// Items per term store query.
@@ -58,7 +57,10 @@ pub async fn handler(
 }
 
 /// The next up to [`CHUNK`] items not `seen` before, with their value.
-fn next_chunk(reader: &mut csv::Reader<File>, seen: &mut HashSet<String>) -> anyhow::Result<Vec<(String, String)>> {
+fn next_chunk<R: std::io::Read>(
+    reader: &mut csv::Reader<R>,
+    seen: &mut HashSet<String>,
+) -> anyhow::Result<Vec<(String, String)>> {
     let mut chunk = vec![];
     let mut record = csv::StringRecord::new();
     while chunk.len() < CHUNK && reader.read_record(&mut record)? {
@@ -88,7 +90,23 @@ async fn lines(state: &AppState, items: &[(String, String)]) -> anyhow::Result<S
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::web::test_support::get;
+
+    #[test]
+    fn chunks_hold_unique_items_with_their_value() {
+        let entity = "http://www.wikidata.org/entity/";
+        let text = format!("q,v\n{entity}Q1,a\n{entity}Q2,b\n{entity}Q1,c\n{entity}P1,d\nnope,e\n");
+        let mut reader = csv::Reader::from_reader(std::io::Cursor::new(text));
+        let mut seen = HashSet::new();
+        assert_eq!(
+            next_chunk(&mut reader, &mut seen).unwrap(),
+            [("Q1".to_string(), "a".to_string()), ("Q2".to_string(), "b".to_string())]
+        );
+        assert!(seen.contains("Q1") && seen.contains("Q2") && !seen.contains("P1"));
+        // The whole result has been read.
+        assert!(next_chunk(&mut reader, &mut seen).unwrap().is_empty());
+    }
 
     #[tokio::test]
     async fn form_and_bad_property() {
