@@ -23,9 +23,12 @@ const MAX_JSON_BYTES: usize = 32 * 1024 * 1024;
 const MAX_CSV_BYTES: usize = 2 * 1024 * 1024 * 1024;
 /// QLever's public endpoint sees many tools through this tool's egress IP. When
 /// all its query threads are busy, it rejects a query at once (HTTP 429)
-/// instead of queueing it. The daily jobs can wait, so retry for about five
-/// minutes before giving up: the waits double from one second, up to a minute.
+/// instead of queueing it. Its shared query-time budget can also run out, and
+/// it then says how long to wait (about nine minutes in one case). The daily
+/// jobs can wait, so retry: honor a requested wait of up to ten minutes, and
+/// otherwise back off from one second, doubling each time.
 const QLEVER_RETRIES: u32 = 10;
+const QLEVER_MAX_WAIT: Duration = Duration::from_secs(10 * 60);
 /// QLever's web interface predeclares the Wikidata prefixes; its API does not,
 /// and rejects a query that uses them without declaring them.
 const QLEVER_PREFIXES: &str = "PREFIX wd: <http://www.wikidata.org/entity/>\n\
@@ -50,10 +53,8 @@ impl Sparql {
         let wdqs = SparqlClient::with_client(SparqlEndpoint::wdqs(), http.clone()).with_retries(2);
         let client = wdqs.clone().with_max_response_bytes(MAX_JSON_BYTES);
         let bulk = wdqs.with_max_response_bytes(MAX_CSV_BYTES);
-        let retry = RetryPolicy::new(QLEVER_RETRIES)
-            .on_retry(|retry| tracing::info!("QLever failed ({}), retrying in {:?}", retry.error, retry.wait));
         let qlever = SparqlClient::with_client(SparqlEndpoint::qlever_wikidata(), http)
-            .with_retry_policy(retry)
+            .with_retry_policy(qlever_retry_policy())
             .with_max_response_bytes(MAX_CSV_BYTES);
         Ok(Self { client, bulk, qlever })
     }
@@ -93,6 +94,14 @@ impl Sparql {
     pub async fn entities(&self, query: &str, var: Option<&str>, limit: usize) -> Result<Entities> {
         entities_from_csv(self.csv(query).await?, var, limit)
     }
+}
+
+/// Retries a QLever query after a busy or exhausted budget; see
+/// [`QLEVER_RETRIES`].
+fn qlever_retry_policy() -> RetryPolicy {
+    RetryPolicy::new(QLEVER_RETRIES)
+        .with_max_wait(QLEVER_MAX_WAIT)
+        .on_retry(|retry| tracing::info!("QLever failed ({}), retrying in {:?}", retry.error, retry.wait))
 }
 
 /// See [`Sparql::entities`].
@@ -199,6 +208,15 @@ mod tests {
         assert_eq!((found.var.as_str(), found.ids, found.total), ("q", vec!["Q1".to_string(), "Q2".to_string()], 4));
         assert_eq!(entities_from_csv(csv(text), Some("x"), 10).unwrap().ids, ["Q9"]);
         assert!(entities_from_csv(csv(text), Some("y"), 10).is_err());
+    }
+
+    #[test]
+    fn qlever_budget_wait_is_honored() {
+        let rate_limited = |seconds| wikimisc::sparql_client::SparqlError::RateLimited {
+            retry_after: Some(Duration::from_secs(seconds)),
+            message: String::new(),
+        };
+        assert_eq!(qlever_retry_policy().delay(&rate_limited(509), 0), Some(Duration::from_secs(509)));
     }
 
     #[test]
