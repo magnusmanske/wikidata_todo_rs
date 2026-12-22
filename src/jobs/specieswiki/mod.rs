@@ -65,8 +65,7 @@ static MIDDLE_INITIAL: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r" 
 
 /// Goes through `titles`, or, without any, all Wikispecies pages that Duplicity lists.
 pub async fn run(state: &AppState, titles: &[String], writes: Writes) -> Result<()> {
-    let credentials = (!writes.dry_run).then_some(state.config.bot_credentials.as_path());
-    let mut bot = Bot { state, wikidata: Wikidata::new(state.http.clone(), credentials).await?, writes };
+    let mut bot = Bot { state, wikidata: Wikidata::new(state.http.clone(), state.bot.as_ref()).await?, writes };
     let titles = match titles.is_empty() {
         true => bot.candidates().await?,
         false => titles.to_vec(),

@@ -85,7 +85,8 @@ pub(crate) mod test_support {
             "oauth": public_html.join("none.ini"),
         }))
         .unwrap();
-        let state = AppState::new(config).unwrap();
+        let secrets = crate::secrets::Secrets::load(&config, None).unwrap();
+        let state = AppState::new(config, secrets).unwrap();
         let response = router(Arc::new(state)).oneshot(request).await.unwrap();
         let status = response.status();
         let headers = response.headers().clone();

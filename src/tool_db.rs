@@ -1,9 +1,9 @@
 //! The tool's own databases on ToolsDB (`<user>__duplicity_p` and others).
 
 use anyhow::{Context, Result};
-use std::path::Path;
 use wikimisc::mysql_async::Conn;
 use wikimisc::mysql_async::prelude::Queryable;
+use wikimisc::toolforge::Credentials;
 use wikimisc::toolforge::pool::{CustomPool, ToolsDbPool};
 
 /// The tool's databases, without the `<user>__` prefix.
@@ -48,15 +48,17 @@ impl std::fmt::Debug for ToolDb {
 }
 
 impl ToolDb {
-    pub fn new(url: Option<&str>, owner: Option<&str>, credentials: &Path) -> Result<Self> {
-        let tools_db = ToolsDbPool::builder()
-            .my_cnf_path(credentials)
-            .build()
-            .with_context(|| format!("cannot read the database credentials from {}", credentials.display()))?;
-        let owner = owner.unwrap_or(tools_db.user()).to_string();
+    pub fn new(url: Option<&str>, owner: Option<&str>, credentials: Credentials) -> Result<Self> {
+        let owner = owner.unwrap_or(credentials.user()).to_string();
         let pool = match url {
             Some(url) => Pool::Url(CustomPool::builder_from_url(url).context("invalid tool_db_url")?.build()?),
-            None => Pool::ToolsDb(tools_db),
+            None => {
+                let tools_db = ToolsDbPool::builder()
+                    .credentials(credentials)
+                    .build()
+                    .context("cannot build the tool database pool")?;
+                Pool::ToolsDb(tools_db)
+            }
         };
         Ok(Self { pool, owner })
     }

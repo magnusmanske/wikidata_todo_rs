@@ -1,10 +1,10 @@
 //! Wikidata, as the bot reads and edits it. Without a login (a dry run),
 //! edits are only printed.
 
+use crate::secrets::BotLogin;
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 use std::time::Duration;
 use wikimisc::entity_id::{EntityId, ItemId, PropertyId};
 use wikimisc::mediawiki::api::Api;
@@ -53,14 +53,12 @@ pub struct NewItem {
 
 impl Wikidata {
     /// Logs in with the bot's credentials, unless there are none.
-    pub async fn new(http: reqwest::Client, credentials: Option<&Path>) -> Result<Self> {
+    pub async fn new(http: reqwest::Client, bot: Option<&BotLogin>) -> Result<Self> {
         let client = wikimisc::wikidata::Wikidata::with_client(crate::state::USER_AGENT, http);
-        let api = match credentials {
-            Some(path) => {
-                let text = std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
-                let (user, password) = parse_credentials(&text).context("no user and password in the credentials")?;
+        let api = match bot {
+            Some(bot) => {
                 let mut api = client.api().await?;
-                login(&mut api, &user, &password).await.context("bot login failed")?;
+                login(&mut api, bot.user(), bot.password()).await.context("bot login failed")?;
                 api.set_edit_delay(Some(EDIT_DELAY_MS));
                 Some(api)
             }
@@ -272,34 +270,11 @@ async fn edit(api: &mut Api, params: &[(&str, &str)], token: String, summary: &s
     Ok(json)
 }
 
-/// User and (bot) password from `key=value` lines (`user`/`username`,
-/// `pass`/`password`, any case), ignoring stray direction marks.
-fn parse_credentials(text: &str) -> Option<(String, String)> {
-    let (mut user, mut password) = (None, None);
-    for line in text.lines() {
-        let Some((key, value)) = line.split_once('=') else { continue };
-        let value = value.trim_matches(|c: char| c.is_whitespace() || matches!(c, '\u{200e}' | '\u{200f}' | '"'));
-        match key.trim().to_lowercase().as_str() {
-            "user" | "username" => user = Some(value.to_string()),
-            "pass" | "password" => password = Some(value.to_string()),
-            _ => {}
-        }
-    }
-    Some((user.filter(|u| !u.is_empty())?, password.filter(|p| !p.is_empty())?))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use wikimisc::entity_id::PropertyId;
     use wikimisc::statements::{item_snak, statement};
-
-    #[test]
-    fn credentials() {
-        let text = "[bot]\nUser=Bot@species\u{200e}\npassword = secret \n";
-        assert_eq!(parse_credentials(text), Some(("Bot@species".to_string(), "secret".to_string())));
-        assert_eq!(parse_credentials("user=x\n"), None);
-    }
 
     #[test]
     fn login_responses() {

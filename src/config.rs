@@ -2,6 +2,7 @@
 //! See `config.json.template` for the shape.
 
 use anyhow::{Context, Result};
+use secrecy::SecretString;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use wikimisc::telemetry::TelemetryConfig;
@@ -20,7 +21,7 @@ pub struct Config {
     pub replica_credentials: PathBuf,
     /// For development: a `mysql://` URL (without database) to use instead of ToolsDB.
     #[serde(default)]
-    pub tool_db_url: Option<String>,
+    pub tool_db_url: Option<SecretString>,
     /// For development: whose databases to use (e.g. `s51211`), if not the
     /// credentials' own. Other tools' `_p` databases are readable to all.
     #[serde(default)]
@@ -31,7 +32,7 @@ pub struct Config {
     /// Encrypts the login cookies: 64 bytes, hex. Without one, a random key
     /// is used, so logins last only until a restart, and only on one replica.
     #[serde(default)]
-    pub cookie_key: Option<String>,
+    pub cookie_key: Option<SecretString>,
     /// The OAuth consumer (`consumerKey`, `consumerSecret`, `agent`) for
     /// editing as the user; without the file, logging in is unavailable.
     #[serde(default = "default_oauth")]
@@ -108,5 +109,16 @@ mod tests {
     fn typos_and_omissions_are_errors() {
         assert!(load(r#"{"public_html": "x", "data_dir": "x", "telemtry": {}}"#).0.is_err());
         assert!(load(r#"{"public_html": "x"}"#).0.is_err());
+    }
+
+    #[test]
+    fn secrets_are_redacted_in_debug() {
+        let (config, _dir) = load(
+            r#"{"public_html": "x", "data_dir": "x", "cookie_key": "secret-cookie-key",
+                "tool_db_url": "mysql://secret-password@host/db"}"#,
+        );
+        let debug = format!("{:?}", config.unwrap());
+        assert!(!debug.contains("secret-cookie-key"), "{debug}");
+        assert!(!debug.contains("secret-password"), "{debug}");
     }
 }

@@ -3,6 +3,7 @@ use clap::Parser;
 use std::path::PathBuf;
 use std::sync::Arc;
 use wikidata_todo_rs::jobs::{self, Command};
+use wikidata_todo_rs::secrets::Secrets;
 use wikidata_todo_rs::{config::Config, state::AppState, web};
 use wikimisc::telemetry::Telemetry;
 
@@ -28,8 +29,9 @@ async fn main() -> Result<()> {
     wikimisc::logging::init();
     let cli = Cli::parse();
     let config = Config::load(&cli.config)?;
+    let secrets = Secrets::load(&config, cli.command.as_ref())?;
     if let Some(command) = cli.command {
-        let state = AppState::new(config)?;
+        let state = AppState::new(config, secrets)?;
         return jobs::run(command, &state).await;
     }
     // `server::serve` drains requests on SIGTERM, then sends the final push.
@@ -40,7 +42,7 @@ async fn main() -> Result<()> {
         .install_or_log();
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", cli.port)).await?;
     tracing::info!("listening on http://{}", listener.local_addr()?);
-    let state = AppState::new(config)?;
+    let state = AppState::new(config, secrets)?;
     wikimisc::server::serve(listener, web::router(Arc::new(state))).await?;
     Ok(())
 }
