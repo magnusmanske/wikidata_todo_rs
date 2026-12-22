@@ -43,13 +43,23 @@ pub async fn handler(
     let prop = crate::wikidata::parse_id(prop, 'P').ok_or_else(|| AppError::BadRequest("invalid property".into()))?;
     let query = format!("SELECT ?q ?pv {{ ?q wdt:{prop} ?pv FILTER(isLiteral(?pv)) }}");
     let reader = state.sparql.csv(&query).await?;
-    let rows = stream::try_unfold((reader, HashSet::new(), state), |(mut reader, mut seen, state)| async move {
-        let chunk = next_chunk(&mut reader, &mut seen)?;
-        if chunk.is_empty() {
-            return Ok(None);
+    let sparql = state.sparql.clone();
+    let rows = stream::try_unfold((reader, HashSet::new(), state), move |(reader, seen, state)| {
+        let sparql = sparql.clone();
+        async move {
+            let (chunk, reader, seen) = sparql
+                .csv_blocking(reader, move |mut reader| {
+                    let mut seen = seen;
+                    let chunk = next_chunk(&mut reader, &mut seen)?;
+                    Ok::<_, anyhow::Error>((chunk, reader, seen))
+                })
+                .await?;
+            if chunk.is_empty() {
+                return Ok(None);
+            }
+            let text = lines(&state, &chunk).await?;
+            anyhow::Ok(Some((Bytes::from(text), (reader, seen, state))))
         }
-        let text = lines(&state, &chunk).await?;
-        anyhow::Ok(Some((Bytes::from(text), (reader, seen, state))))
     });
     // Fused: a body may be polled again after it ended.
     let body = stream::once(async { Ok(Bytes::from_static(HEADER.as_bytes())) }).chain(rows.into_stream()).fuse();

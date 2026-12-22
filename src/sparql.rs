@@ -69,6 +69,20 @@ impl Sparql {
         self.bulk.query_csv(&tagged(query)).await.context("SPARQL query failed")
     }
 
+    /// Runs `f` over a CSV result's reader on Tokio's blocking pool, so that
+    /// reading the temporary file does not occupy an async worker.
+    pub async fn csv_blocking<T, E, F>(&self, reader: csv::Reader<File>, f: F) -> Result<T, E>
+    where
+        T: Send + 'static,
+        E: From<anyhow::Error> + Send + 'static,
+        F: FnOnce(csv::Reader<File>) -> Result<T, E> + Send + 'static,
+    {
+        match tokio::task::spawn_blocking(move || f(reader)).await {
+            Ok(result) => result,
+            Err(error) => Err(E::from(anyhow::Error::new(error).context("cannot read the SPARQL result"))),
+        }
+    }
+
     /// As [`Self::csv`], but if WDQS fails (mostly: times out), from QLever,
     /// whose data may be a little older. For jobs; the query must suit both.
     pub async fn heavy_csv(&self, query: &str) -> Result<csv::Reader<File>> {
@@ -92,7 +106,9 @@ impl Sparql {
     /// `var` of the result, or in its first variable; each once, in result
     /// order. Read row by row, so that a huge result costs no memory.
     pub async fn entities(&self, query: &str, var: Option<&str>, limit: usize) -> Result<Entities> {
-        entities_from_csv(self.csv(query).await?, var, limit)
+        let reader = self.csv(query).await?;
+        let var = var.map(str::to_string);
+        self.csv_blocking(reader, move |csv| entities_from_csv(csv, var.as_deref(), limit)).await
     }
 }
 

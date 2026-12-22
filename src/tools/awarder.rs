@@ -235,15 +235,21 @@ async fn item_links(state: &AppState, item: &str) -> anyhow::Result<HashSet<Stri
 /// "award" to occupations such as "biologist", even to buildings and wars.)
 async fn all_awards(sparql: &sparql::Sparql) -> anyhow::Result<HashSet<u64>> {
     let query = format!("SELECT ?q {{ ?q wdt:P31/wdt:P279* wd:{AWARD} }}");
-    let mut csv = sparql.csv(&query).await?;
-    let mut awards = HashSet::new();
-    for record in csv.records() {
-        let record = record?;
-        if let Some(n) = record.get(0).and_then(sparql::entity_id).and_then(|id| id.strip_prefix('Q')?.parse().ok()) {
-            awards.insert(n);
-        }
-    }
-    Ok(awards)
+    let reader = sparql.csv(&query).await?;
+    sparql
+        .csv_blocking(reader, |mut csv| {
+            let mut awards = HashSet::new();
+            for record in csv.records() {
+                let record = record?;
+                if let Some(n) =
+                    record.get(0).and_then(sparql::entity_id).and_then(|id| id.strip_prefix('Q')?.parse().ok())
+                {
+                    awards.insert(n);
+                }
+            }
+            Ok::<_, anyhow::Error>(awards)
+        })
+        .await
 }
 
 /// Lines `* 1999 [[Recipient]], [[Another]]` as `(year, title)`.

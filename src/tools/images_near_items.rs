@@ -137,18 +137,23 @@ async fn files(state: &AppState, category: &str, depth: u32) -> anyhow::Result<V
 async fn items(state: &AppState, class: &str) -> anyhow::Result<Vec<Place>> {
     let query =
         format!("SELECT ?q ?coords {{ ?q wdt:P31/wdt:P279* wd:{class} ; wdt:P625 ?coords MINUS {{ ?q wdt:P18 [] }} }}");
-    let mut csv = state.sparql.csv(&query).await?;
-    let mut items = vec![];
-    for record in csv.records() {
-        let record = record?;
-        let (Some(q), Some((lon, lat))) =
-            (record.get(0).and_then(sparql::entity_id), record.get(1).and_then(sparql::point))
-        else {
-            continue;
-        };
-        items.push(Place { name: q.to_string(), lat, lon });
-    }
-    Ok(items)
+    let reader = state.sparql.csv(&query).await?;
+    state
+        .sparql
+        .csv_blocking(reader, |mut csv| {
+            let mut items = vec![];
+            for record in csv.records() {
+                let record = record?;
+                let (Some(q), Some((lon, lat))) =
+                    (record.get(0).and_then(sparql::entity_id), record.get(1).and_then(sparql::point))
+                else {
+                    continue;
+                };
+                items.push(Place { name: q.to_string(), lat, lon });
+            }
+            Ok::<_, anyhow::Error>(items)
+        })
+        .await
 }
 
 /// Pairs of a file and an item at most `max_m` meters apart, with that

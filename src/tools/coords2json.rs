@@ -60,22 +60,28 @@ pub async fn handler(
         }
         _ => return Err(AppError::BadRequest("Missing parameter: sparql".to_string())),
     };
-    // CSV: large results stay on disk until read.
-    let mut rows = state.sparql.csv(&query).await?;
-    let headers = rows.headers().map_err(anyhow::Error::from)?.clone();
-    let column = |name: &str| headers.iter().position(|h| h == name);
-    let (Some(item), Some(coord)) = (column("item"), column("coord")) else {
-        return Err(AppError::BadRequest("The query must have the variables ?item and ?coord".to_string()));
-    };
-    let mut features = vec![];
-    for row in rows.records() {
-        let row = row.map_err(anyhow::Error::from)?;
-        if let Some(feature) = row.get(item).zip(row.get(coord)).and_then(|(i, c)| feature(i, c)) {
-            features.push(feature);
-        }
-    }
-    let json = serde_json::to_string(&FeatureCollection { r#type: "FeatureCollection", features })
-        .map_err(anyhow::Error::from)?;
+    // CSV: large results stay on disk and are read on a blocking thread.
+    let reader = state.sparql.csv(&query).await?;
+    let json = state
+        .sparql
+        .csv_blocking(reader, |mut rows| -> Result<String, AppError> {
+            let headers = rows.headers().map_err(anyhow::Error::from)?.clone();
+            let column = |name: &str| headers.iter().position(|h| h == name);
+            let (Some(item), Some(coord)) = (column("item"), column("coord")) else {
+                return Err(AppError::BadRequest("The query must have the variables ?item and ?coord".to_string()));
+            };
+            let mut features = vec![];
+            for row in rows.records() {
+                let row = row.map_err(anyhow::Error::from)?;
+                if let Some(feature) = row.get(item).zip(row.get(coord)).and_then(|(i, c)| feature(i, c)) {
+                    features.push(feature);
+                }
+            }
+            serde_json::to_string(&FeatureCollection { r#type: "FeatureCollection", features })
+                .map_err(anyhow::Error::from)
+                .map_err(Into::into)
+        })
+        .await?;
     Ok(([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], json).into_response())
 }
 
