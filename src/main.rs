@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::Parser;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -29,6 +29,8 @@ async fn main() -> Result<()> {
     wikimisc::logging::init();
     let cli = Cli::parse();
     let config = Config::load(&cli.config)?;
+    std::fs::create_dir_all(&config.state_dir)
+        .with_context(|| format!("cannot create {}", config.state_dir.display()))?;
     let secrets = Secrets::load(&config, cli.command.as_ref())?;
     if let Some(command) = cli.command {
         let state = AppState::new(config, secrets)?;

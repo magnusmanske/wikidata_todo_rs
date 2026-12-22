@@ -1,5 +1,5 @@
 //! The data of "Important blank items": items without any statement, most
-//! sitelinks first, as `<data_dir>/no_items.50K.tab` (`item\tsitelinks`,
+//! sitelinks first, as `<state_dir>/no_items.50K.tab` (`item\tsitelinks`,
 //! numeric item IDs).
 
 use super::Writes;
@@ -24,7 +24,7 @@ pub async fn update(state: &AppState, writes: Writes) -> Result<()> {
     if rows == 0 {
         bail!("the query service returned no items");
     }
-    writes.file(&state.config.data_dir.join(FILE), out.as_bytes()).await?;
+    writes.file(&state.config.state_dir.join(FILE), out.as_bytes()).await?;
     println!("{rows} items");
     Ok(())
 }

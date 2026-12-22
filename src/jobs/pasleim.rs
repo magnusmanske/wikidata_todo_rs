@@ -1,5 +1,5 @@
 //! The "Pasleim project merge" game's data: pairs of items listed on the
-//! subpages of User:Pasleim/projectmerge, as `public_html/pasleim_projectmerge.json`.
+//! subpages of User:Pasleim/projectmerge, as `state_dir/pasleim_projectmerge.json`.
 
 use super::Writes;
 use crate::mediawiki;
@@ -32,7 +32,7 @@ pub async fn update(state: &AppState, writes: Writes) -> Result<()> {
         bail!("no pairs found on {} pages", titles.len());
     }
     let json: Vec<[u64; 2]> = pairs.iter().map(|(a, b)| [*a, *b]).collect();
-    let path = state.config.public_html.join("pasleim_projectmerge.json");
+    let path = state.config.state_dir.join("pasleim_projectmerge.json");
     writes.file(&path, serde_json::to_string(&json)?.as_bytes()).await?;
     println!("{} pairs from {} pages", json.len(), titles.len());
     Ok(())

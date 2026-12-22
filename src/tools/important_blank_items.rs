@@ -1,6 +1,6 @@
 //! `important_blank_items.php`: items with many sitelinks but no statements,
-//! page by page, from a list a job writes (`no_items.50K.tab` in the tool's
-//! home: a header line, then `<item number>\t<sitelinks>`, most sitelinks first).
+//! page by page, from a list a job writes (`no_items.50K.tab` in the state
+//! directory: a header line, then `<item number>\t<sitelinks>`, most sitelinks first).
 
 use crate::replicas::select_in;
 use crate::state::AppState;
@@ -49,7 +49,7 @@ pub async fn handler(
 ) -> Result<Html<String>, AppError> {
     let size = request.size.unwrap_or(100).clamp(1, MAX_SIZE);
     // A missing file is an empty list: the job has not run yet.
-    let text = tokio::fs::read_to_string(state.config.data_dir.join(FILE)).await.unwrap_or_default();
+    let text = tokio::fs::read_to_string(state.config.state_dir.join(FILE)).await.unwrap_or_default();
     let list = parse(&text);
     let total = list.len();
     let start = request.start.unwrap_or(0).min(total);

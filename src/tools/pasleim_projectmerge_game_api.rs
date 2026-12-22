@@ -1,6 +1,7 @@
 //! `pasleim_projectmerge_game_api.php`: the Distributed Game "Pasleim
 //! project merge": pairs of items that may be about the same topic, from
-//! `pasleim_projectmerge.json` (written by a job); decisions go to a log file.
+//! `state_dir/pasleim_projectmerge.json` (written by a job); decisions go to a
+//! log file there too.
 
 use super::distributed_game::{self as game, Decision, Request};
 use crate::state::AppState;
@@ -19,7 +20,7 @@ const LOG_FILE: &str = "pasleim_projectmerge_game.log";
 const SPARE: usize = 3;
 
 pub async fn handler(State(state): State<Arc<AppState>>, Params(request): Params<Request>) -> Response {
-    let dir = &state.config.public_html;
+    let dir = &state.config.state_dir;
     let answer = match request.action.as_str() {
         "desc" => Ok(desc()),
         "tiles" => tiles(&state, dir, &request).await,
@@ -158,7 +159,8 @@ mod tests {
         for query in ["&tile=Q1|Q2&decision=yes", "&tile=Q3|Q4&decision=skip", "&tile=Q5%0A|Q6&decision=no"] {
             assert_eq!(get(dir.path(), &format!("{api}{query}")).await.body, "[]");
         }
-        assert_eq!(std::fs::read_to_string(dir.path().join(LOG_FILE)).unwrap(), "Q1|Q2\tyes\n");
+        let state_dir = dir.path().join("wikidata_todo_rs_state");
+        assert_eq!(std::fs::read_to_string(state_dir.join(LOG_FILE)).unwrap(), "Q1|Q2\tyes\n");
         // No candidates file: no tiles, and no database asked.
         let tiles = get(dir.path(), "/pasleim_projectmerge_game_api.php?action=tiles&num=3").await;
         assert_eq!(tiles.body, r#"{"tiles":[]}"#);

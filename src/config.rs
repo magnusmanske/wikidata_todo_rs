@@ -15,6 +15,10 @@ pub struct Config {
     pub public_html: PathBuf,
     /// The tool's home: data files the tools read, and the jobs write.
     pub data_dir: PathBuf,
+    /// Where the tools and jobs keep state files they replace atomically.
+    /// Defaults to `<data_dir>/wikidata_todo_rs_state`.
+    #[serde(default)]
+    pub state_dir: PathBuf,
     /// Database credentials (`replica.my.cnf`, as Toolforge provides it). With
     /// `local='true'` in it, connections go to SSH tunnels instead.
     #[serde(default = "default_replica_credentials")]
@@ -70,6 +74,10 @@ impl Config {
         let dir = path.parent().unwrap_or(Path::new("."));
         config.public_html = dir.join(&config.public_html);
         config.data_dir = dir.join(&config.data_dir);
+        config.state_dir = match config.state_dir.as_os_str().is_empty() {
+            true => config.data_dir.join("wikidata_todo_rs_state"),
+            false => dir.join(&config.state_dir),
+        };
         config.replica_credentials = dir.join(&config.replica_credentials);
         config.oauth = dir.join(&config.oauth);
         config.bot_credentials = dir.join(&config.bot_credentials);
@@ -109,6 +117,15 @@ mod tests {
     fn typos_and_omissions_are_errors() {
         assert!(load(r#"{"public_html": "x", "data_dir": "x", "telemtry": {}}"#).0.is_err());
         assert!(load(r#"{"public_html": "x"}"#).0.is_err());
+    }
+
+    #[test]
+    fn state_dir_defaults_under_data_dir_and_accepts_a_path() {
+        let (config, dir) = load(r#"{"public_html": "x", "data_dir": "data"}"#);
+        let config = config.unwrap();
+        assert_eq!(config.state_dir, dir.path().join("data").join("wikidata_todo_rs_state"));
+        let (config, dir) = load(r#"{"public_html": "x", "data_dir": "data", "state_dir": "state"}"#);
+        assert_eq!(config.unwrap().state_dir, dir.path().join("state"));
     }
 
     #[test]

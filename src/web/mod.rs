@@ -78,9 +78,12 @@ pub(crate) mod test_support {
         // Credentials are only read here; nothing connects.
         let credentials = public_html.join("test.my.cnf");
         std::fs::write(&credentials, "[client]\nuser=test\npassword=test\n").unwrap();
+        let state_dir = public_html.join("wikidata_todo_rs_state");
+        std::fs::create_dir_all(&state_dir).unwrap();
         let config: crate::config::Config = serde_json::from_value(serde_json::json!({
             "public_html": public_html,
             "data_dir": public_html,
+            "state_dir": state_dir,
             "replica_credentials": credentials,
             "oauth": public_html.join("none.ini"),
         }))

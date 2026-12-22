@@ -122,7 +122,7 @@ pub async fn choices(State(state): State<Arc<AppState>>) -> Result<Response, App
 async fn targets(state: &AppState) -> anyhow::Result<Arc<Vec<Target>>> {
     TARGETS
         .get_or_fetch(async move || {
-            let path = state.config.data_dir.join(TARGETS_FILE);
+            let path = state.config.state_dir.join(TARGETS_FILE);
             if let Some(targets) = read_targets(&path).await {
                 return Ok(targets);
             }
