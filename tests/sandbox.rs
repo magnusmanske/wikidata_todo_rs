@@ -82,6 +82,7 @@ fn run_child(dir: &Path, allowed: u16, connect_denied: u16, bind_denied: u16) ->
         .expect("run child test binary")
 }
 
+#[allow(clippy::panic, reason = "the test fails if the operation was allowed")]
 fn assert_denied<T: std::fmt::Debug>(result: std::io::Result<T>) {
     match result {
         Err(error) => {
