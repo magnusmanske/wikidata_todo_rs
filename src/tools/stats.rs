@@ -4,6 +4,7 @@
 //! (SVG, made here); `?reverse` stacks the other way round,
 //! `action=download` gives all the data as JSON.
 
+use crate::cache::TimedCache;
 use crate::replicas::format_date;
 use crate::state::AppState;
 use crate::web::{AppError, Params, api_json, render, thousands};
@@ -15,11 +16,16 @@ use serde_json::{Map, Value};
 use std::fmt::Write;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// Statement types, as the files name them.
 const TYPES: &[&str] = &["itemlink", "string", "globecoordinate", "time", "quantity", "somevalue", "novalue"];
 /// Counts per item from this one on are shown together.
 const MAX_COUNT: usize = 10;
+/// The snapshot files change daily at most.
+const KEEP_FOR: Duration = Duration::from_secs(3600);
+
+static SNAPSHOTS: TimedCache<Vec<(String, Value)>> = TimedCache::new(KEEP_FOR);
 
 #[derive(Debug, Deserialize)]
 pub struct Request {
@@ -60,9 +66,9 @@ pub async fn handler(
     State(state): State<Arc<AppState>>,
     Params(request): Params<Request>,
 ) -> Result<Response, AppError> {
-    let snapshots = snapshots(&state.config.data_dir.join("stats/data")).await?;
+    let snapshots = snapshots(&state).await?;
     if request.action == "download" {
-        let all: Map<String, Value> = snapshots.into_iter().collect();
+        let all: Map<String, Value> = snapshots.iter().cloned().collect();
         return Ok(api_json(all, None));
     }
     let reverse = request.reverse.is_some();
@@ -70,7 +76,11 @@ pub async fn handler(
 }
 
 /// The data files, by date (`20130204`); unreadable ones are left out.
-async fn snapshots(dir: &Path) -> anyhow::Result<Vec<(String, Value)>> {
+async fn snapshots(state: &AppState) -> anyhow::Result<Arc<Vec<(String, Value)>>> {
+    SNAPSHOTS.get_or_fetch(async || load_snapshots(&state.config.data_dir.join("stats/data")).await).await
+}
+
+async fn load_snapshots(dir: &Path) -> anyhow::Result<Vec<(String, Value)>> {
     let mut entries = match tokio::fs::read_dir(dir).await {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),

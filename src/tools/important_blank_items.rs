@@ -2,6 +2,7 @@
 //! page by page, from a list a job writes (`no_items.50K.tab` in the state
 //! directory: a header line, then `<item number>\t<sitelinks>`, most sitelinks first).
 
+use crate::cache::TimedCache;
 use crate::replicas::select_in;
 use crate::state::AppState;
 use crate::terms;
@@ -13,9 +14,14 @@ use axum::response::Html;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 const FILE: &str = "no_items.50K.tab";
 const MAX_SIZE: usize = 500;
+/// The job writes the list daily.
+const KEEP_FOR: Duration = Duration::from_secs(3600);
+
+static LIST: TimedCache<Vec<(u64, u64)>> = TimedCache::new(KEEP_FOR);
 /// "mul" holds the labels common to many languages.
 const LANGUAGES: &[&str] = &["en", "mul", "de", "es", "fr", "it"];
 
@@ -48,9 +54,7 @@ pub async fn handler(
     Params(request): Params<Request>,
 ) -> Result<Html<String>, AppError> {
     let size = request.size.unwrap_or(100).clamp(1, MAX_SIZE);
-    // A missing file is an empty list: the job has not run yet.
-    let text = tokio::fs::read_to_string(state.config.state_dir.join(FILE)).await.unwrap_or_default();
-    let list = parse(&text);
+    let list = list(&state).await?;
     let total = list.len();
     let start = request.start.unwrap_or(0).min(total);
     let slice = list.get(start..).unwrap_or_default();
@@ -58,6 +62,15 @@ pub async fn handler(
     let rows = rows(&state, start, slice).await?;
     let nav = Paging::new(start, size, total, "");
     render(&Page { title: "Important blank items", rows, nav, total: thousands(total as u64) })
+}
+
+/// The list from the cache or the state directory; missing is empty, as the job has not run yet.
+async fn list(state: &AppState) -> anyhow::Result<Arc<Vec<(u64, u64)>>> {
+    LIST.get_or_fetch(async || {
+        let text = tokio::fs::read_to_string(state.config.state_dir.join(FILE)).await.unwrap_or_default();
+        Ok::<_, anyhow::Error>(parse(&text))
+    })
+    .await
 }
 
 /// `(item number, sitelinks)` per line; the header and anything malformed are skipped.
