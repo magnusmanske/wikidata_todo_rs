@@ -1,10 +1,12 @@
 {
   "public_html": "/data/project/wikidata-todo/public_html",
   "data_dir": "/data/project/wikidata-todo",
+  "state_dir": "/data/project/wikidata-todo/wikidata_todo_rs_state",
   "public_url": "https://wikidata-todo.toolforge.org",
   "replica_credentials": "replica.my.cnf",
   "cookie_key": "<128 hex digits: openssl rand -hex 64>",
   "oauth": "oauth.ini",
   "bot_credentials": "reinheitsgebot.conf",
-  "telemetry": { "token": "<dashboard token; or set $DASHBOARD_TOKEN>" }
+  "telemetry": { "token": "<dashboard token; or set $DASHBOARD_TOKEN>" },
+  "sandbox": "best-effort"
 }

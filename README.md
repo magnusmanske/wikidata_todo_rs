@@ -131,6 +131,10 @@ TOOL_DATA_DIR=$PWD toolforge-tunnel
 The tool's ToolsDB databases are readable by other tools' credentials, too:
 set `"tool_db_owner": "s51211"` to use them (read-only).
 
+On Linux, with SSH tunnels (`local='true'`), a `tool_db_url`, or telemetry on
+another port, run with `WIKIDATA_TODO_SANDBOX=off`: those local ports are not
+in the sandbox policy.
+
 ## Jobs
 
 The same binary runs the background jobs (`wikidata_todo_rs --help` lists
@@ -150,6 +154,57 @@ and by dates that fit their publications). New statements cite the page
 revision. `wikidata_todo_rs specieswiki --dry-run "Some page"` shows what
 it would do for one page.
 
+## Sandbox
+
+After start-up the process restricts itself with
+[Landlock](https://docs.kernel.org/userspace-api/landlock.html): only the
+paths and TCP ports each command needs remain accessible. The config key
+`sandbox` is `off`, `best-effort` (default) or `require`;
+`$WIKIDATA_TODO_SANDBOX` overrides it (`WIKIDATA_TODO_SANDBOX=off` rolls back
+without a config change). On macOS Landlock does not exist, so the sandbox is
+a no-op there.
+
+The policy is in `src/sandbox.rs` (unit-tested per command), applied in
+`main()` **before** the Tokio runtime is built, because Landlock only covers
+the calling thread and threads created afterwards. Credentials, OAuth files,
+the config file and the bot password are read into `Secrets` first and are
+never granted. `state_dir` (default `<data_dir>/wikidata_todo_rs_state`) holds
+the files the service and jobs replace atomically. After start-up:
+
+| Command | Read-only | Read-write | Connect | Bind |
+|---|---|---|---|---|
+| web service | system paths, `public_html`, `data_dir/stats/data` | `state_dir`, `public_html/wp_no_image`, temp dir | 53, 443, 3306 | `$PORT` |
+| `noitems-update` | system paths | `state_dir`, temp dir | 53, 443 | none |
+| `pasleim-update` | system paths | `state_dir` | 53, 443 | none |
+| `merge-by-id-update` | system paths | temp dir | 53, 443, 3306 | none |
+| `duplicity-update`, `duplicity-candidates`, `user-scripts-update`, `specieswiki` | system paths | none | 53, 443, 3306 | none |
+
+System paths are narrowly the shared libraries, CA bundle, DNS/NSS
+configuration, `/dev/null`, `/dev/urandom`, the cgroup and the individual
+`/proc/self/*` files process statistics and telemetry read; `/proc/self/environ`
+is not granted. Nothing is executable. Port 80 is not granted: every outbound
+URL is HTTPS.
+
+Each command logs one line at start-up, for example:
+
+```text
+Sandbox (best-effort): fully enforced (Landlock: ABI 4)
+```
+
+Grep for `Sandbox`. `Landlock: ABI 4` or higher means TCP ports are enforced
+too; `ABI 1`–`3` means filesystem rules only. `not available` means the kernel
+lacks `CONFIG_LSM=landlock` or the container's seccomp profile blocks the
+`landlock_*` syscalls. `best-effort` logs and continues; `require` refuses to
+start unless the sandbox is fully enforced. The status is also pushed to the
+service dashboard as `wikidata_todo_sandbox_enforced` (0 not enforced, 1
+partial, 2 fully) and `wikidata_todo_sandbox_abi`.
+
+This is containment for a file-read or code-execution bug, not protection
+against SQL injection, XSS, CSRF or SSRF by host name, and not for secrets
+already in memory. Any new file, directory, executable or port a command opens
+after start-up must be added to `src/sandbox.rs`; the Linux integration test is
+`tests/sandbox.rs`.
+
 ## Deploy
 
 On Toolforge, as the `wikidata-todo` tool:
@@ -161,7 +216,8 @@ toolforge jobs load jobs.yaml
 ```
 
 The service reads `$TOOL_DATA_DIR/wikidata_todo_rs.json` (see
-`config.json.template` and the `Procfile`).
+`config.json.template` and the `Procfile`). `deploy.sh` copies the old state
+files into `state_dir` once, on the first deploy after the move.
 
 ## License
 
