@@ -8,6 +8,7 @@ pub mod mediawiki;
 pub mod oauth;
 pub mod pagepile;
 pub mod replicas;
+pub mod sandbox;
 pub mod secrets;
 pub mod sparql;
 pub mod state;

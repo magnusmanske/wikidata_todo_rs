@@ -47,6 +47,10 @@ pub struct Config {
     /// Service dashboard push; the token may also come from `$DASHBOARD_TOKEN`.
     #[serde(default)]
     pub telemetry: TelemetryConfig,
+    /// Landlock sandbox mode: `off`, `best-effort` (default) or `require`.
+    /// Overridden by `$WIKIDATA_TODO_SANDBOX`.
+    #[serde(default)]
+    pub sandbox: Option<String>,
 }
 
 fn default_replica_credentials() -> PathBuf {
