@@ -6,6 +6,7 @@
 //! Records come from lobid.org as JSON: the DNB's MARC export, which the old
 //! tool read, refuses automated requests.
 
+use crate::regexes::compile;
 use crate::sparql;
 use crate::state::AppState;
 use crate::web::{AppError, Params, api_json};
@@ -43,6 +44,13 @@ const PARENT: &str = "parent";
 const REPLACED: &[(&str, &str)] = &[("Q955464", "Q152002")];
 /// Long names and descriptions are cut to this many characters.
 const MAX_TEXT: usize = 250;
+
+static EPITHET: LazyLock<Option<Regex>> = LazyLock::new(|| compile(r"^(.+?), (.+), (der|die) ([^,]+)$"));
+static INVERTED: LazyLock<Option<Regex>> = LazyLock::new(|| compile(r"^(.+?), (.+)$"));
+static HYPHEN: LazyLock<Option<Regex>> = LazyLock::new(|| compile(r"- +"));
+static SPACES: LazyLock<Option<Regex>> = LazyLock::new(|| compile(r"\s{2,}"));
+static GERMAN: LazyLock<Option<Regex>> = LazyLock::new(|| compile(r"^(?:(?:(\d{1,2})\.)?(\d{1,2})\.)?(\d{3,4})$"));
+static ISO: LazyLock<Option<Regex>> = LazyLock::new(|| compile(r"^(\d{3,4})(?:-(\d{1,2})(?:-(\d{1,2}))?)?$"));
 
 #[derive(Debug, Deserialize)]
 pub struct Request {
@@ -387,23 +395,27 @@ fn gnd_from_url(url: &str) -> Option<String> {
 /// `Goethe, Johann Wolfgang von` → `Johann Wolfgang von Goethe`;
 /// `Holbein, Hans, der Jüngere` → `Hans Holbein der Jüngere`.
 fn parse_name(name: &str) -> String {
-    static EPITHET: LazyLock<Regex> = LazyLock::new(|| regex(r"^(.+?), (.+), (der|die) ([^,]+)$"));
-    static INVERTED: LazyLock<Regex> = LazyLock::new(|| regex(r"^(.+?), (.+)$"));
-    static HYPHEN: LazyLock<Regex> = LazyLock::new(|| regex(r"- +"));
-    static SPACES: LazyLock<Regex> = LazyLock::new(|| regex(r"\s{2,}"));
-    let name = match EPITHET.is_match(name) {
-        true => EPITHET.replace(name, "$2 $1 $3 $4"),
-        false => INVERTED.replace(name, "$2 $1"),
+    let name = match (EPITHET.as_ref(), INVERTED.as_ref()) {
+        (Some(epithet), _) if epithet.is_match(name) => epithet.replace(name, "$2 $1 $3 $4").into_owned(),
+        (_, Some(inverted)) => inverted.replace(name, "$2 $1").into_owned(),
+        _ => name.to_string(),
     };
-    let name = HYPHEN.replace_all(&name, "-");
-    SPACES.replace_all(&name, " ").trim().to_string()
+    let name = match HYPHEN.as_ref() {
+        Some(hyphen) => hyphen.replace_all(&name, "-").into_owned(),
+        None => name,
+    };
+    match SPACES.as_ref() {
+        Some(spaces) => spaces.replace_all(&name, " ").trim().to_string(),
+        None => name.trim().to_string(),
+    }
 }
 
 /// A GND date (`28.08.1749`, `08.1749`, `1749`, or ISO `1749-08-28`) for QuickStatements.
 fn gnd_date(date: &str) -> Option<String> {
-    static GERMAN: LazyLock<Regex> = LazyLock::new(|| regex(r"^(?:(?:(\d{1,2})\.)?(\d{1,2})\.)?(\d{3,4})$"));
-    static ISO: LazyLock<Regex> = LazyLock::new(|| regex(r"^(\d{3,4})(?:-(\d{1,2})(?:-(\d{1,2}))?)?$"));
-    let (year, month, day) = match (GERMAN.captures(date), ISO.captures(date)) {
+    let (year, month, day) = match (
+        GERMAN.as_ref().and_then(|german| german.captures(date)),
+        ISO.as_ref().and_then(|iso| iso.captures(date)),
+    ) {
         (Some(c), _) => (c.get(3), c.get(2), c.get(1)),
         (None, Some(c)) => (c.get(1), c.get(2), c.get(3)),
         (None, None) => return None,
@@ -426,17 +438,18 @@ fn quote(s: &str) -> String {
     }
 }
 
-fn regex(pattern: &str) -> Regex {
-    // The patterns are constants, covered by the tests.
-    #[allow(clippy::expect_used)]
-    Regex::new(pattern).expect("valid regex")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::web::test_support::get;
     use serde_json::json;
+
+    #[test]
+    fn patterns_compile() {
+        for pattern in [&EPITHET, &INVERTED, &HYPHEN, &SPACES, &GERMAN, &ISO] {
+            assert!(pattern.is_some());
+        }
+    }
 
     #[test]
     fn names_dates_and_ids() {

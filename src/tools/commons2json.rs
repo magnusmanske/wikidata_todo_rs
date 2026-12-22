@@ -4,6 +4,7 @@
 //! from the page's Parsoid HTML, as they did from the old VisualEditor API.
 
 use crate::mediawiki;
+use crate::regexes::compile;
 use crate::state::AppState;
 use crate::web::{AppError, Params, api_json};
 use crate::wiki::{Wiki, encode_component};
@@ -25,6 +26,12 @@ const IGNORED: &[&str] = &["Int:license-header", "Int:filedesc", "Original uploa
 const SELF_MADE: &[&str] = &["self-made", "selbst fotografiert", "{{own}}", "{{own work}}"];
 /// Wiki texts rendered at a time.
 const CONCURRENCY: usize = 4;
+
+static DATA_MW: LazyLock<Option<Regex>> = LazyLock::new(|| compile(r#"data-mw=(?:'([^']*)'|"([^"]*)")"#));
+static LANGUAGE_TEMPLATE: LazyLock<Option<Regex>> = LazyLock::new(|| compile(r"(?i)\{\{([a-z-]+)\|\d+=(.+?)\}\}"));
+static DATE: LazyLock<Option<Regex>> = LazyLock::new(|| compile(r"^(\d{3,4})(?:-(\d{1,2})(?:-(\d{1,2}))?)?$"));
+static USER_LINK: LazyLock<Option<Regex>> =
+    LazyLock::new(|| compile(r"^\[\[(?::([a-z-]+):)?[Uu]ser:(.+?)\|(.+?)\]\]$"));
 
 #[derive(Debug, Deserialize)]
 pub struct Request {
@@ -66,8 +73,8 @@ async fn page_html(http: &reqwest::Client, title: &str) -> anyhow::Result<Option
 
 /// The templates (`{"target": {"wt": …}, "params": {…}}`) of the page, in order.
 fn templates(html: &str) -> Vec<Value> {
-    static DATA_MW: LazyLock<Regex> = LazyLock::new(|| regex(r#"data-mw=(?:'([^']*)'|"([^"]*)")"#));
-    DATA_MW
+    let Some(data_mw) = DATA_MW.as_ref() else { return vec![] };
+    data_mw
         .captures_iter(html)
         .filter_map(|c| c.get(1).or_else(|| c.get(2)))
         .filter_map(|m| serde_json::from_str::<Value>(&wikimisc::escape::unescape_html(m.as_str())).ok())
@@ -92,9 +99,10 @@ fn param<'a>(template: &'a Value, name: &str) -> Option<&'a str> {
 /// The descriptions in a description's wiki text: `(language, wiki text)`
 /// from `{{en|1=…}}` templates, else all of it, as English.
 fn descriptions(wikitext: &str) -> Vec<(String, String)> {
-    static LANGUAGE_TEMPLATE: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\{\{([a-z-]+)\|\d+=(.+?)\}\}"));
-    let found: Vec<(String, String)> =
-        LANGUAGE_TEMPLATE.captures_iter(wikitext).map(|c| (c[1].to_string(), c[2].to_string())).collect();
+    let found: Vec<(String, String)> = match LANGUAGE_TEMPLATE.as_ref() {
+        Some(template) => template.captures_iter(wikitext).map(|c| (c[1].to_string(), c[2].to_string())).collect(),
+        None => vec![],
+    };
     match found.is_empty() {
         true => vec![("en".to_string(), wikitext.to_string())],
         false => found,
@@ -169,11 +177,9 @@ impl Report {
     }
 
     fn information(&mut self, key: &str, wikitext: &str, text: &impl Fn(&str) -> String) {
-        static DATE: LazyLock<Regex> = LazyLock::new(|| regex(r"^(\d{3,4})(?:-(\d{1,2})(?:-(\d{1,2}))?)?$"));
-        static USER_LINK: LazyLock<Regex> = LazyLock::new(|| regex(r"^\[\[(?::([a-z-]+):)?[Uu]ser:(.+?)\|(.+?)\]\]$"));
         let trimmed = wikitext.trim();
         match key {
-            "Date" => match DATE.captures(trimmed) {
+            "Date" => match DATE.as_ref().and_then(|date| date.captures(trimmed)) {
                 Some(c) => {
                     let mut date = Map::new();
                     for (i, part) in ["year", "month", "day"].iter().enumerate() {
@@ -196,7 +202,7 @@ impl Report {
                     self.add_data("description", json!({"language": language, "text": text(&wikitext)}));
                 }
             }
-            "Author" => match USER_LINK.captures(trimmed) {
+            "Author" => match USER_LINK.as_ref().and_then(|link| link.captures(trimmed)) {
                 Some(c) if c[2].trim().to_lowercase() == c[3].trim().to_lowercase() => {
                     let wiki = c.get(1).map_or("commons", |m| m.as_str());
                     let author = json!({"user_name": &c[2], "source_type": "wikimedia", "wiki": wiki});
@@ -223,12 +229,6 @@ fn push(map: &mut Map<String, Value>, key: &str, value: Value) {
     }
 }
 
-fn regex(pattern: &str) -> Regex {
-    // The patterns are constants, covered by the tests.
-    #[allow(clippy::expect_used)]
-    Regex::new(pattern).expect("valid regex")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -239,6 +239,11 @@ mod tests {
 "description":{"wt":"{{en|1=A &apos;cat&apos;.}} {{de|1=Eine Katze.}}"},"source":{"wt":"self-made"},"date":{"wt":"2005-09-10"},
 "author":{"wt":"[[User:Alice|alice]]"}},"i":0}}]}'></table>
 <span data-mw="{&quot;parts&quot;:[{&quot;template&quot;:{&quot;target&quot;:{&quot;wt&quot;:&quot;Cc-by-sa-2.0-de&quot;},&quot;params&quot;:{&quot;1&quot;:{&quot;wt&quot;:&quot;''Bob''&quot;}}}},{&quot;template&quot;:{&quot;target&quot;:{&quot;wt&quot;:&quot;Odd&quot;},&quot;params&quot;:{}}}]}"></span>"#;
+
+    #[test]
+    fn patterns_compile() {
+        assert!(DATA_MW.is_some() && LANGUAGE_TEMPLATE.is_some() && DATE.is_some() && USER_LINK.is_some());
+    }
 
     #[test]
     fn templates_of_parsoid_html() {

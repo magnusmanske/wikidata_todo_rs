@@ -4,6 +4,7 @@
 
 use super::ranks::{SUBGENUS, rank_item};
 use crate::mediawiki::html_to_text;
+use crate::regexes::compile;
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -42,32 +43,29 @@ pub struct Taxon {
     pub extinct: bool,
 }
 
-fn regex(pattern: &str) -> Option<Regex> {
-    Regex::new(pattern).ok()
-}
-
 static IPNI: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    regex(r#"<a rel="nofollow" class="external text" href="https://www\.ipni\.org/p/(.+?)">IPNI</a>"#)
+    compile(r#"<a rel="nofollow" class="external text" href="https://www\.ipni\.org/p/(.+?)">IPNI</a>"#)
 });
-static WORK_TITLE: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"<li>Title: <i><b>(.+?)</b></i></li>"));
-static ABBREVIATION: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"<li>Abbreviation: <i><b>(.+?)</b></i></li>"));
-static BPH: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"<li>BPH Index: (\d+)</li>"));
+static WORK_TITLE: LazyLock<Option<Regex>> = LazyLock::new(|| compile(r"<li>Title: <i><b>(.+?)</b></i></li>"));
+static ABBREVIATION: LazyLock<Option<Regex>> = LazyLock::new(|| compile(r"<li>Abbreviation: <i><b>(.+?)</b></i></li>"));
+static BPH: LazyLock<Option<Regex>> = LazyLock::new(|| compile(r"<li>BPH Index: (\d+)</li>"));
 /// What separates the lines of the Taxonavigation section.
 static LINE_BREAK: LazyLock<Option<Regex>> =
-    LazyLock::new(|| regex(r"(?i)<br\s*/?>|</?(?:p|td|tr|th|tbody|table)\b[^>]*>|\n"));
-static SELF_LINK: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r#"<a class="mw-selflink selflink">(.+?)</a>"#));
+    LazyLock::new(|| compile(r"(?i)<br\s*/?>|</?(?:p|td|tr|th|tbody|table)\b[^>]*>|\n"));
+static SELF_LINK: LazyLock<Option<Regex>> = LazyLock::new(|| compile(r#"<a class="mw-selflink selflink">(.+?)</a>"#));
 /// A name in bold or italics: `<b>…</b>`, `<i>…</i>`.
-static EMPHASIZED: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"<([bi])>(.+?)</([bi])>"));
-static LINK_TITLE: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r#"<a href="/wiki/[^"]*"[^>]*?\stitle="([^"]+)""#));
+static EMPHASIZED: LazyLock<Option<Regex>> = LazyLock::new(|| compile(r"<([bi])>(.+?)</([bi])>"));
+static LINK_TITLE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| compile(r#"<a href="/wiki/[^"]*"[^>]*?\stitle="([^"]+)""#));
 /// A rank, and its taxon on the next line.
-static RANK_AT_LINE_END: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"(?:\(\d+\))?:[ \t]*\n"));
+static RANK_AT_LINE_END: LazyLock<Option<Regex>> = LazyLock::new(|| compile(r"(?:\(\d+\))?:[ \t]*\n"));
 /// An abbreviated name with its full form: `<abbr title="Hexamita">H</abbr>.`
-static ABBR: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r#"<abbr title="([^"]+)">[^<]*</abbr>\.?"#));
-static BRACKETS: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"\s*\(.*\)\s*"));
+static ABBR: LazyLock<Option<Regex>> = LazyLock::new(|| compile(r#"<abbr title="([^"]+)">[^<]*</abbr>\.?"#));
+static BRACKETS: LazyLock<Option<Regex>> = LazyLock::new(|| compile(r"\s*\(.*\)\s*"));
 /// `Genus (Subgenus)`, or `Subgenus`.
 static SUBGENUS_NAME: LazyLock<Option<Regex>> =
-    LazyLock::new(|| regex(r"^(?:[A-Z]\S* \(([A-Z][a-z]+)\)|([A-Z][a-z]+))$"));
-static ABBREVIATED_GENUS: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"^([A-Z])\. (.+)$"));
+    LazyLock::new(|| compile(r"^(?:[A-Z]\S* \(([A-Z][a-z]+)\)|([A-Z][a-z]+))$"));
+static ABBREVIATED_GENUS: LazyLock<Option<Regex>> = LazyLock::new(|| compile(r"^([A-Z])\. (.+)$"));
 
 /// Kingdoms whose names follow the botanical code.
 const BOTANICAL_KINGDOMS: &[&str] = &[r#"title="Plantae""#, r#"title="Fungi""#, r#"title="Chromista""#];
@@ -233,6 +231,27 @@ mod tests {
 
     fn page(navigation: &str) -> String {
         format!("{HEADING}\n{navigation}\n{NEXT}")
+    }
+
+    #[test]
+    fn patterns_compile() {
+        for pattern in [
+            &IPNI,
+            &WORK_TITLE,
+            &ABBREVIATION,
+            &BPH,
+            &LINE_BREAK,
+            &SELF_LINK,
+            &EMPHASIZED,
+            &LINK_TITLE,
+            &RANK_AT_LINE_END,
+            &ABBR,
+            &BRACKETS,
+            &SUBGENUS_NAME,
+            &ABBREVIATED_GENUS,
+        ] {
+            assert!(pattern.is_some());
+        }
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! What a Wikispecies page is about, from its wikitext: for pages the HTML
 //! does not tell about (see [`super::page`]), people and ISSN pages.
 
+use crate::regexes::compile;
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -57,30 +58,26 @@ const OCCUPATIONS: &[(&str, &str)] = &[
     ("Zoologists", "Q350979"),
 ];
 
-fn regex(pattern: &str) -> Option<Regex> {
-    Regex::new(pattern).ok()
-}
-
-static ISSN_TITLE: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"^ISSN (\d{4}-\d{3}[\dX])$"));
+static ISSN_TITLE: LazyLock<Option<Regex>> = LazyLock::new(|| compile(r"^ISSN (\d{4}-\d{3}[\dX])$"));
 /// Serials and publications, which may look like people otherwise.
 static SOURCE: LazyLock<Option<Regex>> =
-    LazyLock::new(|| regex(r"(?i)\[\[Category:(?:Sources|ISSN|Journals|Series identifiers)\b"));
+    LazyLock::new(|| compile(r"(?i)\[\[Category:(?:Sources|ISSN|Journals|Series identifiers)\b"));
 /// Only people have these.
 static PERSON: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    regex(r"(?i)\{\{Tax(?:on|a)[_ ]authored|\[\[Category:Taxon[_ ]authorities|\[\[Category:[a-z]+?ists(?:\]\]|\|)")
+    compile(r"(?i)\{\{Tax(?:on|a)[_ ]authored|\[\[Category:Taxon[_ ]authorities|\[\[Category:[a-z]+?ists(?:\]\]|\|)")
 });
-static CATEGORY: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"\[\[Category:([^\]|]+)"));
-static IPNI: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"(?i)\{\{IPNI standard form\|([^}|]+)"));
-static SORT_KEY: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"\{\{DEFAULTSORT:([^}]+)\}\}"));
+static CATEGORY: LazyLock<Option<Regex>> = LazyLock::new(|| compile(r"\[\[Category:([^\]|]+)"));
+static IPNI: LazyLock<Option<Regex>> = LazyLock::new(|| compile(r"(?i)\{\{IPNI standard form\|([^}|]+)"));
+static SORT_KEY: LazyLock<Option<Regex>> = LazyLock::new(|| compile(r"\{\{DEFAULTSORT:([^}]+)\}\}"));
 /// A publication, by a template named after authors and year: `{{Han et al., 2009a}}`.
-static PUBLICATION_YEAR: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"\{\{[^{}|\n]+?,? (\d{4})[a-z]?\}\}"));
+static PUBLICATION_YEAR: LazyLock<Option<Regex>> = LazyLock::new(|| compile(r"\{\{[^{}|\n]+?,? (\d{4})[a-z]?\}\}"));
 /// `'''Name''' (dates)` at the start of a line.
-static LEAD_DATES: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"(?m)^'''[^'\n]+''' *\(([^)\n]+)\)"));
-static LINK: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"\[\[(?:[^\]|]*\|)?([^\]]*)\]\]"));
-static FLORUIT: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"^fl\. ?(\d{4})$"));
+static LEAD_DATES: LazyLock<Option<Regex>> = LazyLock::new(|| compile(r"(?m)^'''[^'\n]+''' *\(([^)\n]+)\)"));
+static LINK: LazyLock<Option<Regex>> = LazyLock::new(|| compile(r"\[\[(?:[^\]|]*\|)?([^\]]*)\]\]"));
+static FLORUIT: LazyLock<Option<Regex>> = LazyLock::new(|| compile(r"^fl\. ?(\d{4})$"));
 /// A year, possibly with month and day: `1833`, `August 8, 1833`, `8 Aug. 1833`.
 static DATE: LazyLock<Option<Regex>> =
-    LazyLock::new(|| regex(r"^(?:(?:\d{1,2} )?[A-Z][a-z]+\.? (?:\d{1,2}, )?)?(\d{4})$"));
+    LazyLock::new(|| compile(r"^(?:(?:\d{1,2} )?[A-Z][a-z]+\.? (?:\d{1,2}, )?)?(\d{4})$"));
 
 pub fn classify(title: &str, wikitext: &str) -> WikitextKind {
     let has = |r: &Option<Regex>| r.as_ref().is_some_and(|r| r.is_match(wikitext));
@@ -148,10 +145,30 @@ fn lead_dates(wikitext: &str) -> Option<(Option<i64>, Option<i64>, Option<i64>)>
 mod tests {
     use super::*;
 
+    #[allow(clippy::panic, reason = "the test fails if the page is not a person")]
     fn person(wikitext: &str) -> Person {
         match classify("Liu-Fu Han", wikitext) {
             WikitextKind::Person(p) => p,
             other => panic!("not a person: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn patterns_compile() {
+        for pattern in [
+            &ISSN_TITLE,
+            &SOURCE,
+            &PERSON,
+            &CATEGORY,
+            &IPNI,
+            &SORT_KEY,
+            &PUBLICATION_YEAR,
+            &LEAD_DATES,
+            &LINK,
+            &FLORUIT,
+            &DATE,
+        ] {
+            assert!(pattern.is_some());
         }
     }
 

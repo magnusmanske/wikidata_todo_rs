@@ -3,6 +3,7 @@
 //! edit summaries matching a regular expression. As a table, as text, or as
 //! JSON lines (streamed, not capped).
 
+use crate::regexes::compile;
 use crate::replicas::{entity_pages, format_timestamp};
 use crate::state::AppState;
 use crate::terms;
@@ -31,6 +32,8 @@ const CHUNK: usize = 5000;
 const LANGUAGES: &[&str] = &["en", "de", "nl", "fr", "es", "it", "zh"];
 /// Size limit of a compiled pattern.
 const PATTERN_SIZE: usize = 1 << 20;
+/// An edit summary as HTML: escaped, its `[[Q1]]` and `[[Property:P1]]` as links.
+static LINK: LazyLock<Option<Regex>> = LazyLock::new(|| compile(r"\[\[((?:Property:P|Q)\d+)\]\]"));
 /// The actions of Wikibase's automatic edit summaries.
 const ACTIONS: &[&str] = &[
     "wbcreateclaim-create",
@@ -416,7 +419,6 @@ async fn shown(state: &AppState, rows: Vec<Row>, capped: bool) -> anyhow::Result
 
 /// An edit summary as HTML: escaped, its `[[Q1]]` and `[[Property:P1]]` as links.
 fn comment_html(comment: &str) -> String {
-    static LINK: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"\[\[((?:Property:P|Q)\d+)\]\]").ok());
     let escaped = wikimisc::escape::html(comment);
     match LINK.as_ref() {
         Some(link) => {
@@ -430,6 +432,11 @@ fn comment_html(comment: &str) -> String {
 mod tests {
     use super::*;
     use crate::web::test_support::get;
+
+    #[test]
+    fn patterns_compile() {
+        assert!(LINK.is_some());
+    }
 
     #[test]
     fn summaries_get_links() {

@@ -53,6 +53,16 @@ wikimisc = { git = "https://github.com/magnusmanske/wikimisc", features = ["cach
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
 
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+todo = "warn"
+dbg_macro = "warn"
+
 [profile.release]
 overflow-checks = true
 lto = "fat"

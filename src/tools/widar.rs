@@ -9,6 +9,7 @@ mod claims;
 mod editor;
 
 use crate::oauth::Session;
+use crate::regexes::compile;
 use crate::state::AppState;
 use crate::web::{Params, is_same_origin, render};
 use crate::wiki::encode_component;
@@ -69,6 +70,9 @@ const LABEL_LANGUAGES: &[(&str, &str)] = &[
     ("zh_min_nan", "nan"),
     ("zh_yue", "yue"),
 ];
+
+/// `Paris (Texas)` → `Paris`.
+static DISAMBIGUATION: LazyLock<Option<Regex>> = LazyLock::new(|| compile(r"\s+\(.+\)$"));
 
 /// How a login started at one endpoint comes back: MediaWiki calls
 /// `callback` (as registered with the OAuth consumer), which then forwards
@@ -375,8 +379,10 @@ fn item_from_page(site: &str, page: &str) -> Value {
 
 /// `Paris (Texas)` → `Paris`.
 fn without_disambiguation(title: &str) -> Cow<'_, str> {
-    static DISAMBIGUATION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+\(.+\)$").expect("valid regex"));
-    DISAMBIGUATION.replace(title, "")
+    match DISAMBIGUATION.as_ref() {
+        Some(regex) => regex.replace(title, ""),
+        None => Cow::Borrowed(title),
+    }
 }
 
 /// The JSON answer, as `Widar::render_reponse`.
@@ -479,6 +485,11 @@ mod tests {
     use crate::web::test_support::{get, send};
     use axum::body::Body;
     use axum::http::Request;
+
+    #[test]
+    fn patterns_compile() {
+        assert!(DISAMBIGUATION.is_some());
+    }
 
     #[test]
     fn items_from_pages() {

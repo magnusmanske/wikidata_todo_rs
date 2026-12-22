@@ -2,6 +2,7 @@
 //! and by dates that do not contradict the page's.
 
 use super::wikitext::Person;
+use crate::regexes::compile;
 use regex::Regex;
 use serde_json::Value;
 use std::sync::LazyLock;
@@ -15,8 +16,7 @@ const MAX_POSTHUMOUS_YEARS: i64 = 5;
 /// Years in which sources disagree about a birth or death.
 const DATE_TOLERANCE: i64 = 1;
 
-static DOI: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r#"href="https?://(?:dx\.)?doi\.org/(10\.[^"\s]+)""#).ok());
+static DOI: LazyLock<Option<Regex>> = LazyLock::new(|| compile(r#"href="https?://(?:dx\.)?doi\.org/(10\.[^"\s]+)""#));
 
 /// A person's name, split into family name and given names, as words
 /// without case and accents; and the given names as written (`tianli` of
@@ -160,6 +160,11 @@ pub fn dois(html: &str) -> Vec<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn patterns_compile() {
+        assert!(DOI.is_some());
+    }
 
     #[test]
     fn names_that_may_be_the_same() {

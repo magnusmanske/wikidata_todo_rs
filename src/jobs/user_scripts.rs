@@ -3,6 +3,7 @@
 
 use super::Writes;
 use crate::mediawiki;
+use crate::regexes::compile;
 use crate::state::AppState;
 use crate::tool_db::Database;
 use crate::wiki::{Wiki, upper_first};
@@ -14,15 +15,11 @@ use std::sync::LazyLock;
 use wikimisc::mysql_async::Conn;
 use wikimisc::mysql_async::prelude::Queryable;
 
-fn regex(pattern: &str) -> Option<Regex> {
-    Regex::new(pattern).ok()
-}
-
-static BLOCK_COMMENT: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"(?s)/\*.*?\*/"));
-static LINE_COMMENT: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"(?m)(^|;)\s*//.*$"));
+static BLOCK_COMMENT: LazyLock<Option<Regex>> = LazyLock::new(|| compile(r"(?s)/\*.*?\*/"));
+static LINE_COMMENT: LazyLock<Option<Regex>> = LazyLock::new(|| compile(r"(?m)(^|;)\s*//.*$"));
 static LOAD: LazyLock<Option<Regex>> =
-    LazyLock::new(|| regex(r#"(?:importScript|mw\.loader\.load)\s*\(\s*['"](.+?)['"]"#));
-static INDEX_PHP_TITLE: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"/w/index\.php\?title=([^&]+)"));
+    LazyLock::new(|| compile(r#"(?:importScript|mw\.loader\.load)\s*\(\s*['"](.+?)['"]"#));
+static INDEX_PHP_TITLE: LazyLock<Option<Regex>> = LazyLock::new(|| compile(r"/w/index\.php\?title=([^&]+)"));
 
 pub async fn update(state: &AppState, writes: Writes) -> Result<()> {
     let mut tool = state.tool_db.conn(Database::UserScripts).await?;
@@ -130,6 +127,11 @@ fn normalize(title: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn patterns_compile() {
+        assert!(BLOCK_COMMENT.is_some() && LINE_COMMENT.is_some() && LOAD.is_some() && INDEX_PHP_TITLE.is_some());
+    }
 
     #[test]
     fn scripts_outside_comments() {

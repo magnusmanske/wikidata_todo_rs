@@ -7,6 +7,7 @@ pub mod jobs;
 pub mod mediawiki;
 pub mod oauth;
 pub mod pagepile;
+pub mod regexes;
 pub mod replicas;
 pub mod sandbox;
 pub mod secrets;

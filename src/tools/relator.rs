@@ -4,6 +4,7 @@
 
 use super::duplicity::wikidata_api_proxy;
 use super::widar::{self, Login};
+use crate::regexes::compile;
 use crate::replicas::linktarget_ids;
 use crate::state::AppState;
 use crate::web::Params;
@@ -32,13 +33,12 @@ const GENI_RELATIONS: &[(&str, &str)] = &[
     ("sister", "P3373"),
 ];
 
-static RELATION: LazyLock<Regex> = LazyLock::new(|| {
+static RELATION: LazyLock<Option<Regex>> = LazyLock::new(|| {
     let words: Vec<&str> = GENI_RELATIONS.iter().map(|(word, _)| *word).collect();
-    Regex::new(&format!(r"(?i)({}) of (.+?)<br/>", words.join("|"))).expect("valid regex")
+    compile(&format!(r"(?i)({}) of (.+?)<br/>", words.join("|")))
 });
-static PERSON: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"<a href="https://www\.geni\.com/people/.+?/(\d+)".*?>(.+?)</a>"#).expect("valid regex")
-});
+static PERSON: LazyLock<Option<Regex>> =
+    LazyLock::new(|| compile(r#"<a href="https://www\.geni\.com/people/.+?/(\d+)".*?>(.+?)</a>"#));
 
 pub async fn api(
     State(state): State<Arc<AppState>>,
@@ -126,14 +126,15 @@ async fn geni_page(http: &reqwest::Client, id: &str) -> anyhow::Result<String> {
 /// The relatives on a Geni profile page, as `{property: [[Geni ID, name], …]}`;
 /// `None` if the page lists no relations at all.
 fn geni_relations(html: &str) -> Option<Map<String, Value>> {
+    let (Some(relation_re), Some(person_re)) = (RELATION.as_ref(), PERSON.as_ref()) else { return None };
     let mut relations = Map::new();
     let mut found = false;
-    for relation in RELATION.captures_iter(html) {
+    for relation in relation_re.captures_iter(html) {
         found = true;
         let (Some(word), Some(list)) = (relation.get(1), relation.get(2)) else { continue };
         let word = word.as_str().to_lowercase();
         let Some((_, property)) = GENI_RELATIONS.iter().find(|(w, _)| *w == word) else { continue };
-        for person in PERSON.captures_iter(list.as_str()) {
+        for person in person_re.captures_iter(list.as_str()) {
             let (Some(id), Some(name)) = (person.get(1), person.get(2)) else { continue };
             let name = wikimisc::escape::unescape_html(name.as_str()).into_owned();
             if let Value::Array(people) = relations.entry(*property).or_insert_with(|| json!([])) {
@@ -148,6 +149,11 @@ fn geni_relations(html: &str) -> Option<Map<String, Value>> {
 mod tests {
     use super::*;
     use crate::web::test_support::get;
+
+    #[test]
+    fn patterns_compile() {
+        assert!(RELATION.is_some() && PERSON.is_some());
+    }
 
     #[test]
     fn geni_profiles() {

@@ -2,6 +2,7 @@
 //! species in their names, matched to Wikidata taxa (by taxon name, P225),
 //! and whether those have a sound file (P51) yet.
 
+use crate::regexes::compile;
 use crate::sparql;
 use crate::state::AppState;
 use crate::web::{AppError, render};
@@ -22,9 +23,8 @@ const CHUNK: usize = 300;
 const CONCURRENCY: usize = 4;
 
 /// `BioAcoustica 01 - Pedostibes hosei (short).flac`: the species, up to the first digit, dot or dash.
-static SPECIES: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^BioAcoustica [0-9 \-]+ (.+?)[0-9.\-]").expect("valid regex"));
-static PARENTHESES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s*\(.+?\)\s*").expect("valid regex"));
+static SPECIES: LazyLock<Option<Regex>> = LazyLock::new(|| compile(r"^BioAcoustica [0-9 \-]+ (.+?)[0-9.\-]"));
+static PARENTHESES: LazyLock<Option<Regex>> = LazyLock::new(|| compile(r"\s*\(.+?\)\s*"));
 
 struct Taxon {
     item: String,
@@ -80,9 +80,13 @@ fn by_species(files: Vec<String>) -> BTreeMap<Option<String>, Vec<String>> {
 
 fn species(file: &str) -> Option<String> {
     let file = file.replace(" MHV ", " ");
-    let species = SPECIES.captures(&file)?.get(1)?.as_str().trim();
+    let species = SPECIES.as_ref()?.captures(&file)?.get(1)?.as_str().trim();
     let species = crate::wiki::upper_first(species);
-    Some(PARENTHESES.replace_all(&species, " ").trim().to_string()).filter(|s| !s.is_empty())
+    let species = match PARENTHESES.as_ref() {
+        Some(parentheses) => parentheses.replace_all(&species, " ").trim().to_string(),
+        None => species.trim().to_string(),
+    };
+    Some(species).filter(|s| !s.is_empty())
 }
 
 /// The items with each taxon name, and whether they have a sound file.
@@ -116,6 +120,11 @@ async fn taxa(state: &AppState, names: &[&str]) -> anyhow::Result<HashMap<String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn patterns_compile() {
+        assert!(SPECIES.is_some() && PARENTHESES.is_some());
+    }
 
     #[test]
     fn species_in_file_names() {

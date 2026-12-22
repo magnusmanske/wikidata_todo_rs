@@ -3,6 +3,7 @@
 
 use super::Writes;
 use crate::mediawiki;
+use crate::regexes::compile;
 use crate::state::AppState;
 use crate::wiki::Wiki;
 use anyhow::{Result, bail};
@@ -16,7 +17,7 @@ const NS_USER: &str = "2";
 const BATCH: usize = 50;
 
 /// A list row naming two items: `# [[Q1]] … [[Q2]]`.
-static ROW: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"(?m)^#\s*\[\[Q(\d+)\]\].+?\[\[Q(\d+)\]\]").ok());
+static ROW: LazyLock<Option<Regex>> = LazyLock::new(|| compile(r"(?m)^#\s*\[\[Q(\d+)\]\].+?\[\[Q(\d+)\]\]"));
 
 pub async fn update(state: &AppState, writes: Writes) -> Result<()> {
     let wiki = Wiki::wikidata();
@@ -96,6 +97,11 @@ fn pairs(text: &str) -> Vec<(u64, u64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn patterns_compile() {
+        assert!(ROW.is_some());
+    }
 
     #[test]
     fn pairs_from_rows() {

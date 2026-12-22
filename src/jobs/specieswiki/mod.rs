@@ -10,6 +10,7 @@ mod wikidata;
 mod wikitext;
 
 use super::Writes;
+use crate::regexes::compile;
 use crate::state::AppState;
 use crate::tool_db::Database;
 use crate::wiki::Wiki;
@@ -60,8 +61,8 @@ const SCIENTIFIC_JOURNAL: ItemId = ItemId::new(5633421);
 const DISAMBIGUATION: ItemId = ItemId::new(4167410);
 
 /// `A. Smith`: too likely the same as some `Anna Smith` to create.
-static INITIAL_FIRST: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"^[A-Z]\.").ok());
-static MIDDLE_INITIAL: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r" [A-Z]\. ").ok());
+static INITIAL_FIRST: LazyLock<Option<Regex>> = LazyLock::new(|| compile(r"^[A-Z]\."));
+static MIDDLE_INITIAL: LazyLock<Option<Regex>> = LazyLock::new(|| compile(r" [A-Z]\. "));
 
 /// Goes through `titles`, or, without any, all Wikispecies pages that Duplicity lists.
 pub async fn run(state: &AppState, titles: &[String], writes: Writes) -> Result<()> {
@@ -453,6 +454,11 @@ mod tests {
 
     fn item_ids(numbers: &[u64]) -> Vec<ItemId> {
         numbers.iter().copied().map(ItemId::new).collect()
+    }
+
+    #[test]
+    fn patterns_compile() {
+        assert!(INITIAL_FIRST.is_some() && MIDDLE_INITIAL.is_some());
     }
 
     #[test]
